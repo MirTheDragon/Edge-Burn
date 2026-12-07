@@ -25,6 +25,27 @@ class Job:
     # cut preview timeline: (burn?, x0, y0, x1, y1, t0, t1, shape_index)
     timeline: list[tuple] = field(default_factory=list)
     shape_names: list[str] = field(default_factory=list)
+    shape_ids: list[str] = field(default_factory=list)    # parallel to shape_names
+
+    def out_of_bed(self, bed_w: float, bed_h: float, tol: float = 0.01) -> dict[str, float]:
+        """Shapes whose moves leave the bed: {shape id: worst overshoot in mm}.
+
+        Works on the compiled moves (burns, fill hatching and the travel into each shape),
+        so it checks exactly what the controller would be sent. Moves are straight lines and
+        the bed is a rectangle, so checking segment end points is enough."""
+        out: dict[str, float] = {}
+        for burn, x0, y0, x1, y1, _t0, _t1, si in self.timeline:
+            if si < 0:
+                continue
+            d = 0.0
+            # a travel starts where the previous shape ended (already judged there), so only
+            # its destination counts against this shape
+            for x, y in (((x0, y0), (x1, y1)) if burn else ((x1, y1),)):
+                d = max(d, -x, x - bed_w, -y, y - bed_h)
+            if d > tol:
+                sid = self.shape_ids[si]
+                out[sid] = max(out.get(sid, 0.0), d)
+        return out
 
     def program(self) -> JobProgram:
         return JobProgram.build(self.lines, self.line_path, self.paths)
@@ -139,6 +160,7 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
                 continue
             si = len(job.shape_names)
             job.shape_names.append(f"{shape.name} [{p.name}]")
+            job.shape_ids.append(shape.id)
             if p.air != air_on:
                 emit("M8" if p.air else "M9")
                 air_on = p.air

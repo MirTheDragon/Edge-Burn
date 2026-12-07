@@ -99,6 +99,20 @@ Atomstack app) can't use the WiFi link, and the reverse is also true.
 - **Recommended:** homing switches plus soft limits (`$20=1`). The streamer can't detect a corrupted
   coordinate that still forms valid G-code. Soft limits catch any such move that leaves the bed.
 
+## Bed check
+
+Every compiled move (burns, fill hatching and the travel into each shape) is checked against the
+machine profile's bed. Objects that would take the laser outside it turn **cyan** on the canvas
+as soon as they cross the edge, and the top bar shows "⚠ N OBJECTS OUTSIDE BED".
+RUN and FRAME stop first with a list of those objects and how far out each goes:
+- **Fix** selects them, frames them with the bed edge in view, and you drag them back.
+  The cyan clears as soon as an object is fully on the bed.
+- **Continue** runs or frames anyway (logged in the console).
+
+The bed is measured from the work origin (X0 Y0), as drawn on the canvas. If you ZERO XY
+somewhere other than the bed corner, the check moves with it, so GRBL soft limits
+($20=1, with $130/$131 set to the bed size) remain the hardware backstop.
+
 ## Interface (v0.3)
 - **Sliding panels:** click the thin strip beside a panel to slide it in or out, or drag the strip to resize.
   F7 (or Ctrl+[) toggles the left panel and F8 (or Ctrl+]) the layers panel; F7/F8 work on any keyboard layout, including Danish, where [ and ] need AltGr.

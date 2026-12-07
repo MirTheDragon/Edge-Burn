@@ -82,6 +82,15 @@ class ShapeItem(QGraphicsPathItem):
         col = QColor(preset.color if preset else theme.TEXT)
         sel = self.isSelected()
         skip = preset is not None and preset.mode == "skip"
+        out = self.shape_ref.id in self.canvas.out_ids
+        if out:                                   # leaves the bed: own colour + halo
+            col = QColor(theme.OUT)
+            halo = QColor(theme.OUT)
+            halo.setAlpha(70)
+            painter.setPen(QPen(halo, 7 / z))
+            painter.drawPath(self.closed_path)
+            if self.open_ends:
+                painter.drawPath(self.open_path)
         # fill hint for engrave shapes
         if preset and preset.mode == "fill":
             c = QColor(col)
@@ -139,6 +148,7 @@ class Canvas(QGraphicsView):
         self.bed_w, self.bed_h = 400.0, 400.0
         self.presets: dict[str, Preset] = {}
         self.items_by_id: dict[str, ShapeItem] = {}
+        self.out_ids: dict[str, float] = {}    # shape id -> mm outside the bed
         self.order: list[Shape] = []
         self.laser = (0.0, 0.0)
         self.show_order = True
@@ -232,6 +242,21 @@ class Canvas(QGraphicsView):
     def set_laser(self, x, y):
         self.laser = (x, y)
         self.viewport().update()
+
+    def set_out_of_bed(self, out: dict):
+        if out != self.out_ids:
+            self.out_ids = dict(out)
+            self.refresh()
+
+    def show_rect(self, r: QRectF):
+        """Animate the view to show r (scene coords) with a margin."""
+        m = max(r.width(), r.height()) * 0.08 + 10
+        target = r.adjusted(-m - 30, -m, m, m + 20)
+        cur = self.mapToScene(self.viewport().rect()).boundingRect()
+        self.fit_anim.stop()
+        self.fit_anim.setStartValue(cur)
+        self.fit_anim.setEndValue(target)
+        self.fit_anim.start()
 
     def fit(self, animate: bool = True):
         vis = [s for s in self.order if self.visible_shape(s)]
@@ -481,7 +506,7 @@ class Canvas(QGraphicsView):
             for y in (y0, y1):
                 painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
             tol = 1e-3                    # ignore float specks from save/load round trips
-            out = x0 < -tol or y0 < -tol or x1 > self.bed_w + tol or y1 > self.bed_h + tol
+            out = bool(self.out_ids) or x0 < -tol or y0 < -tol or x1 > self.bed_w + tol or y1 > self.bed_h + tol
             self._job_box = (x0, y0, x1, y1, out)
         else:
             self._job_box = None
@@ -580,7 +605,8 @@ class Canvas(QGraphicsView):
             x0, y0, x1, y1, out = self._job_box
             txt = f"JOB  {x1 - x0:.1f} × {y1 - y0:.1f} mm   @ X{x0:.1f} Y{y0:.1f}"
             if out:
-                txt += "   ⚠ OUTSIDE BED"
+                n = len(self.out_ids)
+                txt += (f"   ⚠ {n} OBJECT{'S' if n != 1 else ''} OUTSIDE BED" if n else "   ⚠ OUTSIDE BED")
             painter.setPen(QColor(theme.WARN if out else theme.TEXT_DIM))
             painter.drawText(QRectF(rw + 10, 6, 500, 16), Qt.AlignLeft, txt)
         painter.restore()

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtCore import Qt, QTimer, QSize, QRectF
 from PySide6.QtGui import QAction, QShortcut, QKeySequence, QColor, QTextCharFormat, QFont
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QComboBox,
                                QPushButton, QLabel, QLineEdit, QProgressBar, QSpinBox, QPlainTextEdit,
@@ -657,6 +657,7 @@ class MainWindow(QMainWindow):
         self.job = compile_job(self.visible_shapes(), self.preset_map(), int(self.profile["s_max"]),
                                float(self.profile.get("rapid", 3000)), repeat=self.repeat_sb.value())
         self.canvas.preview_paths = self.job.preview
+        self.canvas.set_out_of_bed(self.job.out_of_bed(float(self.profile["bed_w"]), float(self.profile["bed_h"])))
         if self.preview_btn.isChecked():
             t = self.preview_bar.t
             self.preview_bar.load(self.job.timeline, self.job.shape_names)
@@ -1241,9 +1242,61 @@ class MainWindow(QMainWindow):
     def zero_here(self):
         self.grbl.send("G10 L20 P1 X0 Y0")
 
+    def _bed_check(self, action: str) -> bool:
+        """Before anything moves the head: stop if the job leaves the bed.
+        Returns True to go ahead. Fix shows the offending objects highlighted in the editor."""
+        self._recompile()
+        out = self.job.out_of_bed(float(self.profile["bed_w"]), float(self.profile["bed_h"]))
+        if not out:
+            return True
+        names = {s.id: s.name for s in self.shapes}
+        worst = sorted(out.items(), key=lambda kv: -kv[1])
+        lines = "\n".join(f"  • {names.get(i, i)}  —  {d:.1f} mm outside" for i, d in worst[:8])
+        if len(worst) > 8:
+            lines += f"\n  … and {len(worst) - 8} more"
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Job goes outside the bed")
+        box.setText(f"{len(out)} object{'s' if len(out) != 1 else ''} would take the laser outside the "
+                    f"{self.profile['bed_w']:g} × {self.profile['bed_h']:g} mm bed:")
+        box.setInformativeText(f"{lines}\n\nFix shows them highlighted in the editor so you can move them back. "
+                               f"Continue {action}s anyway, and the head may hit the frame.")
+        fix = box.addButton("Fix", QMessageBox.AcceptRole)
+        cont = box.addButton(f"Continue {action}", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(fix)
+        box.exec()
+        if box.clickedButton() is cont:
+            self.log(f"{action}: continuing with {len(out)} object(s) outside the bed", "err")
+            return True
+        if box.clickedButton() is fix:
+            self.show_out_of_bed(out)
+        return False
+
+    def show_out_of_bed(self, out=None):
+        """Select and frame the objects that leave the bed (they are drawn in the OUT colour)."""
+        out = out if out is not None else self.canvas.out_ids
+        if not out:
+            return
+        if self.preview_btn.isChecked():
+            self.preview_btn.setChecked(False)
+        ids = list(out)
+        self.canvas.select_ids(ids)
+        self.layers.select_shapes(ids)
+        r = QRectF(0, 0, float(self.profile["bed_w"]), float(self.profile["bed_h"]))
+        for s in self.shapes:
+            if s.id in out and s.bbox():
+                b = s.bbox()
+                r = r.united(QRectF(b[0], b[1], b[2] - b[0], b[3] - b[1]))
+        self.canvas.show_rect(r)
+        self.canvas.setFocus()
+        self.statusBar().showMessage(f"{len(out)} object(s) outside the bed are highlighted in cyan and selected "
+                                     f"— drag them back onto the bed", 12000)
+
     def frame_job(self):
-        b = [s.bbox() for s in self.shapes if s.bbox() and self.preset_map().get(s.preset, Preset("")).mode != "skip"]
-        if not b:
+        b = [s.bbox() for s in self.visible_shapes()
+             if s.bbox() and self.preset_map().get(s.preset, Preset("")).mode != "skip"]
+        if not b or not self._bed_check("frame"):
             return
         x0 = min(v[0] for v in b); y0 = min(v[1] for v in b)
         x1 = max(v[2] for v in b); y1 = max(v[3] for v in b)
@@ -1264,18 +1317,19 @@ class MainWindow(QMainWindow):
                                 "unknown.\n\nHome the machine, or jog to your origin and press ZERO XY, then run.")
             return
         self._recompile()
-        prog = self.job.program()
         if not self.job.paths:
             QMessageBox.information(self, "Run", "Nothing to burn — load an SVG and assign presets.")
             return
+        if not self._bed_check("run"):
+            return
+        prog = self.job.program()
         pm = self.preset_map()
         opens = [s.name for s in self.shapes if s.open_count() and pm[s.preset].mode != "skip"]
         used = sorted({s.preset for s in self.shapes if pm[s.preset].mode != "skip"})
         summary = "\n".join(f"  {n}: {pm[n].power:g}%  F{pm[n].speed:g}  ×{pm[n].passes}" for n in used)
         warn = f"\n\n⚠ {len(opens)} shape(s) have open paths." if opens else ""
-        b = self.canvas._job_box
-        if b and b[4]:
-            warn += "\n⚠ Job extends outside the bed."
+        if self.canvas.out_ids:
+            warn += f"\n⚠ {len(self.canvas.out_ids)} object(s) go outside the bed (you chose Continue)."
         bf = "" if self.grbl.st.status.get("bf") else \
             "\n⚠ Controller isn't reporting buffer state yet — resume tracking will be more conservative."
         if QMessageBox.question(self, "Start job",

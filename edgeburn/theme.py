@@ -12,6 +12,7 @@ RED_HOT = "#ff2a40"
 RED_DARK = "#6d0a14"
 WHITE = "#f2f2f5"
 WARN = "#ffb020"
+OUT = "#18d4ff"       # objects that leave the laser bed
 
 RADIUS = 4        # corner rounding everywhere (px)
 
