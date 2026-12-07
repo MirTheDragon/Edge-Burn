@@ -77,6 +77,10 @@ def local_networks() -> list[tuple[str, str]]:
             a = ip.toString()
             if a.startswith("169.254."):
                 continue
+            # VPN overlays (Tailscale/CGNAT 100.64/10, point-to-point tunnels): a laser board
+            # can never sit there, and sweeping them doubles the scan time
+            if ipaddress.ip_address(a) in ipaddress.ip_network("100.64.0.0/10") or fl & QNetworkInterface.IsPointToPoint:
+                continue
             net = str(ipaddress.ip_network(a + "/24", strict=False))
             if net not in [n for n, _ in nets]:
                 nets.append((net, f"{iface.humanReadableName()} ({a})"))

@@ -81,7 +81,7 @@ class LayersPanel(QWidget):
         r1.setSpacing(3)
         for text, tip, fn in (("+ Layer", "New layer", self.new_layer),
                               ("Group", "Group selected (Ctrl+G)", self.group),
-                              ("Ungroup", "Ungroup (Ctrl+Shift+G)", self.ungroup),
+                              ("Ungroup", "Ungroup (Ctrl+Shift+G or Ctrl+U)", self.ungroup),
                               ("▲", "Raise", lambda: self.restack(-1)),
                               ("▼", "Lower", lambda: self.restack(1)),
                               ("✕", "Delete selected layers / groups / objects (Del)", self.delete)):
@@ -108,7 +108,7 @@ class LayersPanel(QWidget):
         hint.setProperty("role", "sub")
         hint.setWordWrap(True)
         lay.addWidget(hint)
-        for key, fn in (("Ctrl+G", self.group), ("Ctrl+Shift+G", self.ungroup), ("Delete", self.delete)):
+        for key, fn in (("Ctrl+G", self.group), ("Ctrl+Shift+G", self.ungroup), ("Ctrl+U", self.ungroup), ("Delete", self.delete)):
             sc = QShortcut(QKeySequence(key), self.tree)
             sc.setContext(Qt.WidgetShortcut)
             sc.activated.connect(fn)

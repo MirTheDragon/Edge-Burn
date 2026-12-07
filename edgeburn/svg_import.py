@@ -190,9 +190,11 @@ def import_svg(filename: str) -> tuple[list[Shape], list[str], Doc]:
                 doc.add_shape(sh.id, parent_id)
 
     walk(svg, None)
-    # drop empty groups (text-only, images…)
+    # drop empty groups (text-only, images…). Layers are kept like Inkscape does,
+    # and in our own files every group was put there on purpose.
+    own_file = bool(rinfo.get("bed_h"))
     for gid in [g for g in list(doc.groups) if not doc.shape_ids_under(g)]:
-        if gid in doc.groups:
+        if gid in doc.groups and not own_file and doc.groups[gid].kind != "layer":
             doc.remove(gid)
 
     if rinfo.get("bed_h"):

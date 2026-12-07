@@ -480,7 +480,8 @@ class Canvas(QGraphicsView):
                 painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
             for y in (y0, y1):
                 painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
-            out = x0 < 0 or y0 < 0 or x1 > self.bed_w or y1 > self.bed_h
+            tol = 1e-3                    # ignore float specks from save/load round trips
+            out = x0 < -tol or y0 < -tol or x1 > self.bed_w + tol or y1 > self.bed_h + tol
             self._job_box = (x0, y0, x1, y1, out)
         else:
             self._job_box = None

@@ -113,7 +113,9 @@ class MainWindow(QMainWindow):
         def act(menu, text, fn, sc=None):
             a = QAction(text, self)
             a.triggered.connect(fn)
-            if sc:
+            if isinstance(sc, (list, tuple)):
+                a.setShortcuts([QKeySequence(k) for k in sc])
+            elif sc:
                 a.setShortcut(QKeySequence(sc))
             menu.addAction(a)
             return a
@@ -155,8 +157,8 @@ class MainWindow(QMainWindow):
 
         m = mb.addMenu("View")
         act(m, "Fit to window", lambda: self.canvas.fit())
-        act(m, "Show / hide left panel", lambda: self.left_panel.toggle(), "Ctrl+[")
-        act(m, "Show / hide layers panel", lambda: self.right_panel.toggle(), "Ctrl+]")
+        act(m, "Show / hide left panel", lambda: self.left_panel.toggle(), ("F7", "Ctrl+["))
+        act(m, "Show / hide layers panel", lambda: self.right_panel.toggle(), ("F8", "Ctrl+]"))
         act(m, "Live cut preview", lambda: self.preview_btn.toggle(), "Ctrl+Shift+P")
         m.addSeparator()
         for label, attr in (("Show cut order numbers", "show_order"), ("Show travel moves", "show_travel"),

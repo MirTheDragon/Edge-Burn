@@ -101,7 +101,7 @@ Atomstack app) can't use the WiFi link, and the reverse is also true.
 
 ## Interface (v0.3)
 - **Sliding panels:** click the thin strip beside a panel to slide it in or out, or drag the strip to resize.
-  Ctrl+[ toggles the left panel and Ctrl+] the layers panel.
+  F7 (or Ctrl+[) toggles the left panel and F8 (or Ctrl+]) the layers panel; F7/F8 work on any keyboard layout, including Danish, where [ and ] need AltGr.
 - **FILES tab (project explorer):**
   - **Quick Access** at the top, like Windows: ★ **Pinned** folders (☆ next to the path pins the current folder)
     and ◷ **Recent**, the last 8 folders you opened or saved a file in. Right-click to unpin or remove.
@@ -120,7 +120,7 @@ Atomstack app) can't use the WiFi link, and the reverse is also true.
   - ◉ shows or hides an item; hidden items are left out of the job. ■ locks an item so it can't be selected or
     dragged.
   - Double-click to rename. Drag to restack or to move an object into another layer.
-  - Group with Ctrl+G, ungroup with Ctrl+Shift+G. **+ Layer** adds a layer, ✕ deletes.
+  - Group with Ctrl+G, ungroup with Ctrl+Shift+G or Ctrl+U (some PCs have other software holding Ctrl+Shift+G). **+ Layer** adds a layer, ✕ deletes.
   - **Apply to layer** gives every object in the selected layer one preset.
   - Selecting a layer or group selects all its objects, so they move together.
 - **PREVIEW (Ctrl+Shift+P or P):** animates the real toolpath at 1×, 5×, 10× or 20×. The head glows, burned
