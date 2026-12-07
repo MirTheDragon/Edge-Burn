@@ -150,6 +150,8 @@ class Canvas(QGraphicsView):
         self.presets: dict[str, Preset] = {}
         self.items_by_id: dict[str, ShapeItem] = {}
         self.out_ids: dict[str, float] = {}    # shape id -> mm outside the bed
+        self.sim_legend: list[tuple[str, str]] = []   # (style, colour) shown during the preview
+        self.sim_now: tuple[str, str] = ("", "")       # (what's being cut, colour)
         self.order: list[Shape] = []
         self.laser = (0.0, 0.0)
         self.show_order = True
@@ -644,4 +646,17 @@ class Canvas(QGraphicsView):
                 txt += (f"   ⚠ {n} OBJECT{'S' if n != 1 else ''} OUTSIDE BED" if n else "   ⚠ OUTSIDE BED")
             painter.setPen(QColor(theme.WARN if out else theme.TEXT_DIM))
             painter.drawText(QRectF(rw + 10, 6, 500, 16), Qt.AlignLeft, txt)
+        if self.sim and self.sim_legend:              # style colours used in the preview
+            y = 26
+            for name, col in self.sim_legend:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(col))
+                painter.drawRoundedRect(QRectF(rw + 10, y + 3, 10, 10), 2, 2)
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(QColor(theme.TEXT))
+                painter.drawText(QRectF(rw + 26, y, 300, 16), Qt.AlignLeft | Qt.AlignVCenter, name)
+                y += 17
+            if self.sim_now[0]:
+                painter.setPen(QColor(self.sim_now[1]).lighter(130))
+                painter.drawText(QRectF(rw + 10, y + 6, 500, 16), Qt.AlignLeft | Qt.AlignVCenter, self.sim_now[0])
         painter.restore()

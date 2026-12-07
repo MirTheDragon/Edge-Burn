@@ -34,6 +34,7 @@ QMenuBar::item:selected {{ background: {RED_DARK}; color: {WHITE}; }}
 QMenu {{ background: {BG2}; border: 1px solid {RED_DARK}; }}
 QMenu::item {{ padding: 5px 24px 5px 14px; }}
 QMenu::item:selected {{ background: {RED}; color: {WHITE}; }}
+QMenu::item:disabled {{ color: {TEXT_DIM}; background: transparent; }}
 QMenu::separator {{ height: 1px; background: {LINE}; margin: 4px 6px; }}
 
 QLabel {{ background: transparent; }}

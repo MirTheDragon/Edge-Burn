@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, QElapsedTimer, Signal, QVariantAnimation, QEasingCurve
-from PySide6.QtWidgets import QWidget, QHBoxLayout, QPushButton, QSlider, QLabel, QButtonGroup
+from PySide6.QtWidgets import QWidget, QHBoxLayout, QPushButton, QSlider, QLabel, QButtonGroup, QSizePolicy
 
 from . import theme
 
@@ -62,14 +62,12 @@ class PreviewBar(QWidget):
         self.time_lbl = QLabel("00:00.0 / 00:00.0")
         self.time_lbl.setStyleSheet("font-family: Consolas, monospace;")
         lay.addWidget(self.time_lbl)
-        self.legend = QLabel("")
-        self.legend.setTextFormat(Qt.RichText)
-        self.legend.setToolTip("Burns are drawn in each style's colour")
-        lay.addWidget(self.legend)
         self.now_lbl = QLabel("")
         self.now_lbl.setTextFormat(Qt.RichText)
-        self.now_lbl.setMinimumWidth(180)
+        self.now_lbl.setMinimumWidth(110)
+        self.now_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.now_lbl.setStyleSheet(f"color: {theme.TEXT_DIM};")
+        self.now_lbl.hide()          # shown on the canvas instead (the bar is too tight for it)
         lay.addWidget(self.now_lbl)
         x = QPushButton("✕")
         x.setFixedWidth(34)
@@ -102,9 +100,8 @@ class PreviewBar(QWidget):
         self.colors = list(colors or [])
         self.T = timeline[-1][6] if timeline else 0.0
         self.canvas.sim_load(timeline, self.colors)
-        used = list(dict.fromkeys(zip(styles or [], self.colors)))
-        self.legend.setText("&nbsp;&nbsp;".join(
-            f"<span style='color:{c}'>■</span>&nbsp;{n}" for n, c in used))
+        # legend of the styles in this job, drawn on the canvas (top left) while previewing
+        self.canvas.sim_legend = list(dict.fromkeys(zip(styles or [], self.colors)))
         self.seek(0)
 
     def _speed(self, sp):
@@ -154,8 +151,10 @@ class PreviewBar(QWidget):
         if 0 <= si < len(self.names):
             c = self.colors[si] if si < len(self.colors) else theme.RED
             self.now_lbl.setText(f"<span style='color:{c}'>■</span> #{si + 1}  {self.names[si]}")
+            self.canvas.sim_now = (f"▶ #{si + 1}  {self.names[si]}", c)
         else:
             self.now_lbl.setText("travel / done" if self.t > 0 else "")
+            self.canvas.sim_now = (("travel" if self.t < self.T else "done") if self.t > 0 else "", theme.TEXT_DIM)
 
     def stop(self):
         self.set_playing(False)

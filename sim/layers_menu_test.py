@@ -195,7 +195,8 @@ pm = w.preset_map()
 want = {pm[s.preset].color for s in w.visible_shapes() if pm[s.preset].mode != "skip"}
 check("preview draws each style in its own colour", set(w.canvas.sim["burn"]) == want,
       f"{set(w.canvas.sim['burn'])} vs {want}")
-check("preview legend lists the styles", all(p in w.preview_bar.legend.text()
-                                              for p in ("Engrave", "Double Cut", "Cut", "Score")))
+legend = dict(w.canvas.sim_legend)
+check("preview legend lists the styles with their colours",
+      all(legend.get(p) == pm[p].color for p in ("Engrave", "Double Cut", "Cut", "Score")), str(legend))
 w.preview_btn.setChecked(False)
 print(f"\n{passed} checks passed")

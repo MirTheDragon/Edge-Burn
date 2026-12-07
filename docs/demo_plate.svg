@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+     xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="390mm" height="210mm" viewBox="0 0 390 210">
+ <g inkscape:groupmode="layer" id="L_parts" inkscape:label="Parts">
+    <path id="bracket" inkscape:label="bracket" data-ec-preset="Cut" d="M23 20 H157 A8 8 0 0 1 165 28 V92 A8 8 0 0 1 157 100 H23 A8 8 0 0 1 15 92 V28 A8 8 0 0 1 23 20 Z" fill="none" stroke="#e3122b"/>
+   <g id="bracket_holes" inkscape:label="bracket holes">
+    <circle id="bolt 1" inkscape:label="bolt 1" data-ec-preset="Cut" cx="30" cy="35" r="4.2" fill="none" stroke="#e3122b"/>
+    <circle id="bolt 2" inkscape:label="bolt 2" data-ec-preset="Cut" cx="150" cy="35" r="4.2" fill="none" stroke="#e3122b"/>
+    <circle id="bolt 3" inkscape:label="bolt 3" data-ec-preset="Cut" cx="30" cy="85" r="4.2" fill="none" stroke="#e3122b"/>
+    <circle id="bolt 4" inkscape:label="bolt 4" data-ec-preset="Cut" cx="150" cy="85" r="4.2" fill="none" stroke="#e3122b"/>
+    <path id="slot" inkscape:label="slot" data-ec-preset="Cut" d="M66 54 H114 A6 6 0 0 1 120 60 V60 A6 6 0 0 1 114 66 H66 A6 6 0 0 1 60 60 V60 A6 6 0 0 1 66 54 Z" fill="none" stroke="#e3122b"/>
+   </g>
+    <path id="gear" inkscape:label="gear" data-ec-preset="Double Cut" d="M285.00 62.00 L290.82 66.01 L290.30 69.99 L283.64 72.35 L282.59 75.68 L286.69 81.44 L284.84 85.00 L277.77 84.94 L275.64 87.71 L277.53 94.53 L274.57 97.24 L267.94 94.77 L265.00 96.64 L264.44 103.69 L260.73 105.23 L255.35 100.64 L251.95 101.39 L249.01 107.82 L245.00 108.00 L241.51 101.85 L238.05 101.39 L233.09 106.43 L229.27 105.23 L228.10 98.25 L225.00 96.64 L218.62 99.68 L215.43 97.24 L216.72 90.28 L214.36 87.71 L207.32 88.38 L205.16 85.00 L208.75 78.90 L207.41 75.68 L200.57 73.91 L199.70 69.99 L205.15 65.49 L205.00 62.00 L199.18 57.99 L199.70 54.01 L206.36 51.65 L207.41 48.32 L203.31 42.56 L205.16 39.00 L212.23 39.06 L214.36 36.29 L212.47 29.47 L215.43 26.76 L222.06 29.23 L225.00 27.36 L225.56 20.31 L229.27 18.77 L234.65 23.36 L238.05 22.61 L240.99 16.18 L245.00 16.00 L248.49 22.15 L251.95 22.61 L256.91 17.57 L260.73 18.77 L261.90 25.75 L265.00 27.36 L271.38 24.32 L274.57 26.76 L273.28 33.72 L275.64 36.29 L282.68 35.62 L284.84 39.00 L281.25 45.10 L282.59 48.32 L289.43 50.09 L290.30 54.01 L284.85 58.51 Z" fill="none" stroke="#e3122b"/>
+   <g id="gear_holes" inkscape:label="gear holes">
+    <circle id="hub" inkscape:label="hub" data-ec-preset="Cut" cx="245" cy="62" r="7" fill="none" stroke="#e3122b"/>
+    <circle id="window 1" inkscape:label="window 1" data-ec-preset="Cut" cx="269.00" cy="62.00" r="7" fill="none" stroke="#e3122b"/>
+    <circle id="window 2" inkscape:label="window 2" data-ec-preset="Cut" cx="257.00" cy="82.78" r="7" fill="none" stroke="#e3122b"/>
+    <circle id="window 3" inkscape:label="window 3" data-ec-preset="Cut" cx="233.00" cy="82.78" r="7" fill="none" stroke="#e3122b"/>
+    <circle id="window 4" inkscape:label="window 4" data-ec-preset="Cut" cx="221.00" cy="62.00" r="7" fill="none" stroke="#e3122b"/>
+    <circle id="window 5" inkscape:label="window 5" data-ec-preset="Cut" cx="233.00" cy="41.22" r="7" fill="none" stroke="#e3122b"/>
+    <circle id="window 6" inkscape:label="window 6" data-ec-preset="Cut" cx="257.00" cy="41.22" r="7" fill="none" stroke="#e3122b"/>
+   </g>
+    <path id="hex panel" inkscape:label="hex panel" data-ec-preset="Cut" d="M381.37 83.00 L345.00 104.00 L308.63 83.00 L308.63 41.00 L345.00 20.00 L381.37 41.00 Z" fill="none" stroke="#e3122b"/>
+    <path id="hex window" inkscape:label="hex window" data-ec-preset="Cut" d="M364.05 73.00 L345.00 84.00 L325.95 73.00 L325.95 51.00 L345.00 40.00 L364.05 51.00 Z" fill="none" stroke="#e3122b"/>
+    <path id="tag 1" inkscape:label="tag 1" data-ec-preset="Cut" d="M20 125 H64 A5 5 0 0 1 69 130 V150 A5 5 0 0 1 64 155 H20 A5 5 0 0 1 15 150 V130 A5 5 0 0 1 20 125 Z" fill="none" stroke="#e3122b"/>
+    <circle id="tag hole 1" inkscape:label="tag hole 1" data-ec-preset="Cut" cx="23" cy="140" r="2.5" fill="none" stroke="#e3122b"/>
+    <path id="tag 2" inkscape:label="tag 2" data-ec-preset="Cut" d="M82 125 H126 A5 5 0 0 1 131 130 V150 A5 5 0 0 1 126 155 H82 A5 5 0 0 1 77 150 V130 A5 5 0 0 1 82 125 Z" fill="none" stroke="#e3122b"/>
+    <circle id="tag hole 2" inkscape:label="tag hole 2" data-ec-preset="Cut" cx="85" cy="140" r="2.5" fill="none" stroke="#e3122b"/>
+    <path id="tag 3" inkscape:label="tag 3" data-ec-preset="Cut" d="M144 125 H188 A5 5 0 0 1 193 130 V150 A5 5 0 0 1 188 155 H144 A5 5 0 0 1 139 150 V130 A5 5 0 0 1 144 125 Z" fill="none" stroke="#e3122b"/>
+    <circle id="tag hole 3" inkscape:label="tag hole 3" data-ec-preset="Cut" cx="147" cy="140" r="2.5" fill="none" stroke="#e3122b"/>
+    <path id="tag 4" inkscape:label="tag 4" data-ec-preset="Cut" d="M206 125 H250 A5 5 0 0 1 255 130 V150 A5 5 0 0 1 250 155 H206 A5 5 0 0 1 201 150 V130 A5 5 0 0 1 206 125 Z" fill="none" stroke="#e3122b"/>
+    <circle id="tag hole 4" inkscape:label="tag hole 4" data-ec-preset="Cut" cx="209" cy="140" r="2.5" fill="none" stroke="#e3122b"/>
+    <path id="tag 5" inkscape:label="tag 5" data-ec-preset="Cut" d="M268 125 H312 A5 5 0 0 1 317 130 V150 A5 5 0 0 1 312 155 H268 A5 5 0 0 1 263 150 V130 A5 5 0 0 1 268 125 Z" fill="none" stroke="#e3122b"/>
+    <circle id="tag hole 5" inkscape:label="tag hole 5" data-ec-preset="Cut" cx="271" cy="140" r="2.5" fill="none" stroke="#e3122b"/>
+    <path id="tag 6" inkscape:label="tag 6" data-ec-preset="Cut" d="M330 125 H374 A5 5 0 0 1 379 130 V150 A5 5 0 0 1 374 155 H330 A5 5 0 0 1 325 150 V130 A5 5 0 0 1 330 125 Z" fill="none" stroke="#e3122b"/>
+    <circle id="tag hole 6" inkscape:label="tag hole 6" data-ec-preset="Cut" cx="333" cy="140" r="2.5" fill="none" stroke="#e3122b"/>
+    <path id="finger strip" inkscape:label="finger strip" data-ec-preset="Cut" d="M15.00 175.00 L20.00 175.00 L20.00 170.00 L32.00 170.00 L32.00 175.00 L45.00 175.00 L45.00 170.00 L57.00 170.00 L57.00 175.00 L70.00 175.00 L70.00 170.00 L82.00 170.00 L82.00 175.00 L95.00 175.00 L95.00 170.00 L107.00 170.00 L107.00 175.00 L120.00 175.00 L120.00 170.00 L132.00 170.00 L132.00 175.00 L145.00 175.00 L145.00 170.00 L157.00 170.00 L157.00 175.00 L170.00 175.00 L170.00 170.00 L182.00 170.00 L182.00 175.00 L195.00 175.00 L195.00 170.00 L207.00 170.00 L207.00 175.00 L220.00 175.00 L220.00 170.00 L232.00 170.00 L232.00 175.00 L245.00 175.00 L245.00 170.00 L257.00 170.00 L257.00 175.00 L270.00 175.00 L270.00 170.00 L282.00 170.00 L282.00 175.00 L295.00 175.00 L295.00 170.00 L307.00 170.00 L307.00 175.00 L320.00 175.00 L320.00 170.00 L332.00 170.00 L332.00 175.00 L345.00 175.00 L345.00 170.00 L357.00 170.00 L357.00 175.00 L375.00 175.00 L375.00 195.00 L15.00 195.00 Z" fill="none" stroke="#e3122b"/>
+ </g>
+ <g inkscape:groupmode="layer" id="L_score" inkscape:label="Score lines">
+    <path id="hex score" inkscape:label="hex score" data-ec-preset="Score" d="M372.71 78.00 L345.00 94.00 L317.29 78.00 L317.29 46.00 L345.00 30.00 L372.71 46.00 Z" fill="none" stroke="#e3122b"/>
+    <path id="bracket score" inkscape:label="bracket score" data-ec-preset="Score" d="M27 27 H153 A5 5 0 0 1 158 32 V88 A5 5 0 0 1 153 93 H27 A5 5 0 0 1 22 88 V32 A5 5 0 0 1 27 27 Z" fill="none" stroke="#e3122b"/>
+ </g>
+ <g inkscape:groupmode="layer" id="L_engrave" inkscape:label="Engrave">
+    <path id="mark 1" inkscape:label="mark 1" data-ec-preset="Engrave" d="M57.00 140.00 L52.50 147.79 L43.50 147.79 L39.00 140.00 L43.50 132.21 L52.50 132.21 Z" fill="#222" stroke="#e3122b"/>
+    <path id="mark 2" inkscape:label="mark 2" data-ec-preset="Engrave" d="M119.00 140.00 L114.50 147.79 L105.50 147.79 L101.00 140.00 L105.50 132.21 L114.50 132.21 Z" fill="#222" stroke="#e3122b"/>
+    <path id="mark 3" inkscape:label="mark 3" data-ec-preset="Engrave" d="M181.00 140.00 L176.50 147.79 L167.50 147.79 L163.00 140.00 L167.50 132.21 L176.50 132.21 Z" fill="#222" stroke="#e3122b"/>
+    <path id="mark 4" inkscape:label="mark 4" data-ec-preset="Engrave" d="M243.00 140.00 L238.50 147.79 L229.50 147.79 L225.00 140.00 L229.50 132.21 L238.50 132.21 Z" fill="#222" stroke="#e3122b"/>
+    <path id="mark 5" inkscape:label="mark 5" data-ec-preset="Engrave" d="M305.00 140.00 L300.50 147.79 L291.50 147.79 L287.00 140.00 L291.50 132.21 L300.50 132.21 Z" fill="#222" stroke="#e3122b"/>
+    <path id="mark 6" inkscape:label="mark 6" data-ec-preset="Engrave" d="M367.00 140.00 L362.50 147.79 L353.50 147.79 L349.00 140.00 L353.50 132.21 L362.50 132.21 Z" fill="#222" stroke="#e3122b"/>
+ </g>
+ <g inkscape:groupmode="layer" id="L_notes" inkscape:label="Notes (hidden)" style="display:none">
+    <rect id="note" x="5" y="5" width="30" height="10" fill="none" stroke="blue"/>
+ </g>
+</svg>
