@@ -48,6 +48,7 @@ class _Tree(QTreeWidget):
 class LayersPanel(QWidget):
     changed = Signal(str)            # what changed: "structure" | "visibility" | "lock" | "rename" | "preset"
     selectShapes = Signal(list)
+    contextRequested = Signal(object)  # global QPoint: right click on the tree
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -108,6 +109,8 @@ class LayersPanel(QWidget):
         hint.setProperty("role", "sub")
         hint.setWordWrap(True)
         lay.addWidget(hint)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._context)
         for key, fn in (("Ctrl+G", self.group), ("Ctrl+Shift+G", self.ungroup), ("Ctrl+U", self.ungroup), ("Delete", self.delete)):
             sc = QShortcut(QKeySequence(key), self.tree)
             sc.setContext(Qt.WidgetShortcut)
@@ -243,6 +246,19 @@ class LayersPanel(QWidget):
         for it in self.tree.selectedItems():
             ids += self.doc.shape_ids_under(it.data(0, ROLE_ID))
         self.selectShapes.emit(list(dict.fromkeys(ids)))
+
+    def _context(self, pos):
+        it = self.tree.itemAt(pos)
+        if it is None:
+            return
+        if not it.isSelected():                 # right click outside the selection: act on that row
+            self.tree.clearSelection()
+            it.setSelected(True)
+            self.tree.setCurrentItem(it)
+        self.contextRequested.emit(self.tree.viewport().mapToGlobal(pos))
+
+    def selected_nodes(self):
+        return self._selected_nodes()
 
     def _selected_nodes(self):
         sel = [it.data(0, ROLE_ID) for it in self.tree.selectedItems()]

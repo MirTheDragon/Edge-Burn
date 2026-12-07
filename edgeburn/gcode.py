@@ -27,6 +27,8 @@ class Job:
     timeline: list[tuple] = field(default_factory=list)
     shape_names: list[str] = field(default_factory=list)
     shape_ids: list[str] = field(default_factory=list)    # parallel to shape_names
+    shape_colors: list[str] = field(default_factory=list) # style colour per shape, for the preview
+    shape_styles: list[str] = field(default_factory=list) # style name per shape
     notes: list[str] = field(default_factory=list)        # compile warnings (e.g. kerf collapsed a hole)
 
     def out_of_bed(self, bed_w: float, bed_h: float, tol: float = 0.01) -> dict[str, float]:
@@ -189,6 +191,8 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
             si = len(job.shape_names)
             job.shape_names.append(f"{shape.name} [{p.name}]")
             job.shape_ids.append(shape.id)
+            job.shape_colors.append(p.color)
+            job.shape_styles.append(p.name)
             if p.air != air_on:
                 emit("M8" if p.air else "M9")
                 air_on = p.air

@@ -5,11 +5,11 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QSize, QRectF
-from PySide6.QtGui import QAction, QShortcut, QKeySequence, QColor, QTextCharFormat, QFont
+from PySide6.QtGui import QAction, QShortcut, QKeySequence, QColor, QTextCharFormat, QFont, QPixmap, QPainter, QIcon
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QComboBox,
                                QPushButton, QLabel, QLineEdit, QProgressBar, QSpinBox, QPlainTextEdit,
                                QTabWidget, QTreeWidget, QTreeWidgetItem, QSlider, QFileDialog, QMessageBox,
-                               QAbstractItemView, QSplitter, QListWidget, QListWidgetItem, QFrame)
+                               QAbstractItemView, QSplitter, QListWidget, QListWidgetItem, QFrame, QMenu)
 
 from . import theme
 from .canvas import Canvas
@@ -464,6 +464,11 @@ class MainWindow(QMainWindow):
         self.preview_bar.closed.connect(lambda: self.preview_btn.setChecked(False))
         R.addWidget(self.preview_bar)
         # shortcuts scoped to canvas / shape list so they never steal keys from text fields
+        for key, fn in (("Ctrl+G", lambda: self.group_nodes("canvas")), ("Ctrl+U", lambda: self.ungroup_nodes("canvas")),
+                        ("Ctrl+Shift+G", lambda: self.ungroup_nodes("canvas"))):
+            sc = QShortcut(QKeySequence(key), self.canvas)
+            sc.setContext(Qt.WidgetShortcut)
+            sc.activated.connect(fn)
         for w in (self.canvas, self.tree):
             for key, fn in (("Delete", self.delete_selected), ("Ctrl+A", self._select_all), ("F", self.canvas.fit)):
                 sc = QShortcut(QKeySequence(key), w)
@@ -519,6 +524,8 @@ class MainWindow(QMainWindow):
         self.layers = LayersPanel()
         self.layers.changed.connect(self._layers_changed)
         self.layers.selectShapes.connect(self._layers_select)
+        self.layers.contextRequested.connect(lambda gp: self.context_menu(gp, "tree", True))
+        self.canvas.contextMenuAt.connect(lambda gp, hit: self.context_menu(gp, "canvas", hit))
         rtabs = QTabWidget()
         rtabs.addTab(self.layers, "Layers")
         rwrap = QWidget()
@@ -668,7 +675,7 @@ class MainWindow(QMainWindow):
             self._last_notes = list(self.job.notes)
         if self.preview_btn.isChecked():
             t = self.preview_bar.t
-            self.preview_bar.load(self.job.timeline, self.job.shape_names)
+            self.preview_bar.load(self.job.timeline, self.job.shape_names, self.job.shape_colors, self.job.shape_styles)
             self.preview_bar.seek(t)
         self.canvas.viewport().update()
         t = int(self.job.seconds)
@@ -693,6 +700,195 @@ class MainWindow(QMainWindow):
         item = self.canvas.items_by_id.get(sid)
         if item:
             self.canvas.centerOn(item)
+
+    # ------------------------------------------------------------ selection actions (menus, shortcuts)
+    def _collapse(self, ids: list[str]) -> list[str]:
+        """Canvas selection -> doc nodes: when every object of a group is selected, use the group."""
+        sel = set(ids)
+        out = []
+        for sid in ids:
+            node = sid
+            for a in self.doc.ancestors(sid):
+                g = self.doc.groups[a]
+                if g.kind == "group" and set(self.doc.shape_ids_under(a)) <= sel:
+                    node = a
+                else:
+                    break
+            if node not in out:
+                out.append(node)
+        return out
+
+    def _nodes(self, source: str) -> list[str]:
+        nodes = self.layers.selected_nodes() if source == "tree" else self._collapse(self.canvas.selected_ids())
+        s = set(nodes)
+        return [n for n in nodes if not any(a in s for a in self.doc.ancestors(n))]
+
+    def _doc_order(self) -> dict[str, int]:
+        order = {}
+
+        def rec(parent):
+            for c in self.doc.children.get(parent, []):
+                order[c] = len(order)
+                rec(c)
+        rec(None)
+        return order
+
+    def _shape_ids(self, nodes) -> list[str]:
+        out = []
+        for n in nodes:
+            out += self.doc.shape_ids_under(n)
+        return list(dict.fromkeys(out))
+
+    def group_nodes(self, source="canvas"):
+        nodes = self._nodes(source)
+        if not nodes:
+            return
+        order = self._doc_order()
+        nodes.sort(key=lambda n: order.get(n, 1 << 30))
+        g = self.doc.group(nodes)
+        self._mark_dirty()
+        self._rebuild(keep_sel=self.doc.shape_ids_under(g.id))
+        self.log(f"grouped {len(nodes)} item(s)", "info")
+
+    def ungroup_nodes(self, source="canvas"):
+        groups = []
+        for n in self._nodes(source):
+            if n in self.doc.groups:
+                cand = [n] if self.doc.groups[n].kind == "group" else []
+            else:
+                cand = [a for a in self.doc.ancestors(n) if self.doc.groups[a].kind == "group"][:1]
+            for g in cand:
+                if g not in groups:
+                    groups.append(g)
+        if not groups:
+            self.statusBar().showMessage("Nothing to ungroup: the selection isn't in a group (layers stay layers)", 4000)
+            return
+        keep = self._shape_ids(groups)
+        for g in groups:
+            self.doc.ungroup(g)
+        self._mark_dirty()
+        self._rebuild(keep_sel=keep)
+        self.log(f"ungrouped {len(groups)} group(s)", "info")
+
+    def move_nodes_to_layer(self, source, layer_id=None):
+        nodes = self._nodes(source)
+        if not nodes:
+            return
+        if layer_id is None:
+            layer_id = self.doc.new_layer().id
+        for n in nodes:
+            if n != layer_id:
+                self.doc.move(n, layer_id)
+        self._mark_dirty()
+        self._rebuild(keep_sel=self._shape_ids(nodes))
+
+    def set_style(self, ids, preset_name):
+        by = {s.id: s for s in self.shapes}
+        for i in ids:
+            if i in by:
+                by[i].preset = preset_name
+        self._mark_dirty()
+        self._rebuild(keep_sel=list(ids))
+        self.log(f"style '{preset_name}' applied to {len(ids)} object(s)", "info")
+
+    def select_style(self, preset_name):
+        ids = [s.id for s in self.visible_shapes() if s.preset == preset_name]
+        self.canvas.select_ids(ids)
+        self._canvas_sel_changed(ids)
+
+    def order_selected(self, where):
+        ids = set(self.canvas.selected_ids())
+        if not ids:
+            return
+        if where in ("first", "last"):
+            sel = [s for s in self.shapes if s.id in ids]
+            rest = [s for s in self.shapes if s.id not in ids]
+            self.shapes = sel + rest if where == "first" else rest + sel
+            self._mark_dirty()
+            self._rebuild(keep_sel=list(ids))
+        else:
+            self.move_sel(-1 if where == "earlier" else 1)
+
+    def set_flag(self, source, flag, value):
+        nodes = self._nodes(source)
+        by = {s.id: s for s in self.shapes}
+        for n in nodes:
+            if n in self.doc.groups:
+                setattr(self.doc.groups[n], flag, value)
+            elif n in by:
+                setattr(by[n], flag, value)
+        self._mark_dirty()
+        self._rebuild(keep_sel=[] if flag == "visible" and not value else self._shape_ids(nodes))
+
+    def _swatch(self, color: str):
+        pm = QPixmap(14, 14)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QColor(theme.LINE))
+        p.setBrush(QColor(color))
+        p.drawRoundedRect(1, 1, 12, 12, 3, 3)
+        p.end()
+        return QIcon(pm)
+
+    def context_menu(self, gpos, source="canvas", on_item=True):
+        """Right-click menu for the canvas and the Layers list."""
+        if self.preview_btn.isChecked():
+            return
+        nodes = self._nodes(source)
+        ids = self._shape_ids(nodes)
+        m = QMenu(self)
+        if not ids and source == "canvas":
+            m.addAction("Select all\tCtrl+A", self._select_all)
+            m.addAction("Auto-order now", self.auto_order)
+            m.addAction("New layer", lambda: (self.doc.new_layer(), self._mark_dirty(), self._rebuild()))
+            m.addSeparator()
+            m.addAction("Fit view\tF", self.canvas.fit)
+            m.addAction("Preview cut\tP", lambda: self.preview_btn.setChecked(True))
+            m.exec(gpos)
+            return
+        by = {s.id: s for s in self.shapes}
+        styles = {by[i].preset for i in ids if i in by}
+        head = m.addAction(f"{len(ids)} object{'s' if len(ids) != 1 else ''}"
+                           + (f" · {next(iter(styles))}" if len(styles) == 1 else
+                              f" · {len(styles)} styles" if styles else ""))
+        head.setEnabled(False)
+        sm = m.addMenu("Style")
+        for p in self.presets:
+            a = sm.addAction(self._swatch(p.color), p.name, lambda n=p.name: self.set_style(ids, n))
+            a.setCheckable(True)
+            a.setChecked(styles == {p.name})
+        sm.addSeparator()
+        sm.addAction("Edit styles…\tCtrl+P", self.edit_presets)
+        if len(styles) == 1:
+            m.addAction(f"Select all '{next(iter(styles))}'", lambda st=next(iter(styles)): self.select_style(st))
+        m.addSeparator()
+        m.addAction("Group\tCtrl+G", lambda: self.group_nodes(source))
+        in_group = any((n in self.doc.groups and self.doc.groups[n].kind == "group") or
+                       any(self.doc.groups[a].kind == "group" for a in self.doc.ancestors(n)) for n in nodes)
+        ug = m.addAction("Ungroup\tCtrl+U", lambda: self.ungroup_nodes(source))
+        ug.setEnabled(in_group)
+        lm = m.addMenu("Move to layer")
+        for gid in self.doc.children.get(None, []):
+            g = self.doc.groups.get(gid)
+            if g and g.kind == "layer":
+                lm.addAction(g.name, lambda gid=gid: self.move_nodes_to_layer(source, gid))
+        lm.addSeparator()
+        lm.addAction("New layer", lambda: self.move_nodes_to_layer(source, None))
+        m.addSeparator()
+        j = m.addAction("Join into one shape\tCtrl+J", self.join_selected)
+        j.setEnabled(len(ids) >= 2)
+        om = m.addMenu("Cut order")
+        for label, where in (("Cut first", "first"), ("Earlier", "earlier"), ("Later", "later"), ("Cut last", "last")):
+            om.addAction(label, lambda w=where: self.order_selected(w))
+        m.addSeparator()
+        hidden = all(not (self.doc.groups[n].visible if n in self.doc.groups else by[n].visible) for n in nodes if n in by or n in self.doc.groups)
+        locked = all((self.doc.groups[n].locked if n in self.doc.groups else by[n].locked) for n in nodes if n in by or n in self.doc.groups)
+        m.addAction("Show" if hidden else "Hide", lambda: self.set_flag(source, "visible", hidden))
+        m.addAction("Unlock" if locked else "Lock", lambda: self.set_flag(source, "locked", not locked))
+        m.addSeparator()
+        m.addAction("Delete\tDel", self.layers.delete if source == "tree" else self.delete_selected)
+        m.exec(gpos)
 
     def selected_shapes(self) -> list[Shape]:
         ids = set(self.canvas.selected_ids())
@@ -996,7 +1192,7 @@ class MainWindow(QMainWindow):
                 self.preview_btn.setChecked(False)
                 self.statusBar().showMessage("Nothing to preview", 3000)
                 return
-            self.preview_bar.load(self.job.timeline, self.job.shape_names)
+            self.preview_bar.load(self.job.timeline, self.job.shape_names, self.job.shape_colors, self.job.shape_styles)
             self.preview_bar.show_bar(True)
             self.preview_bar.set_playing(True)
         else:

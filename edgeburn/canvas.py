@@ -130,6 +130,7 @@ class Canvas(QGraphicsView):
     cursorPos = Signal(float, float)
     picked = Signal(float, float)
     resized = Signal()
+    contextMenuAt = Signal(object, bool)     # global QPoint, clicked on an object
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -279,9 +280,11 @@ class Canvas(QGraphicsView):
         self.fit_anim.start()
 
     # ------------------------------------------------------------------ live cut preview
-    def sim_load(self, timeline):
+    def sim_load(self, timeline, colors=None):
+        """colors[i]: style colour of shape i, so each burn is drawn in its style's colour."""
         self.sim = {"tl": timeline, "T": timeline[-1][6] if timeline else 0.0, "k": 0, "t": 0.0,
-                    "burn": QPainterPath(), "travel": QPainterPath(), "head": (0.0, 0.0), "cur": None, "si": -1}
+                    "burn": {}, "travel": QPainterPath(), "head": (0.0, 0.0), "cur": None, "si": -1,
+                    "colors": list(colors or [])}
         for it in self.items_by_id.values():
             it.setOpacity(0.28)
         self.sim_set_time(0.0)
@@ -300,13 +303,21 @@ class Canvas(QGraphicsView):
         t = max(0.0, min(S["T"], t))
         if t < S["t"]:
             S["k"] = 0
-            S["burn"] = QPainterPath()
+            S["burn"] = {}
             S["travel"] = QPainterPath()
+        cols = S["colors"]
         k = S["k"]
         n = len(tl)
         while k < n and tl[k][6] <= t:
             b, x0, y0, x1, y1 = tl[k][:5]
-            path = S["burn"] if b else S["travel"]
+            si = tl[k][7]
+            if b:
+                col = cols[si] if 0 <= si < len(cols) else theme.RED_HOT
+                path = S["burn"].get(col)
+                if path is None:
+                    path = S["burn"][col] = QPainterPath()
+            else:
+                path = S["travel"]
             cp = path.currentPosition()
             if path.elementCount() == 0 or abs(cp.x() - x0) > 1e-6 or abs(cp.y() - y0) > 1e-6:
                 path.moveTo(x0, y0)
@@ -334,21 +345,27 @@ class Canvas(QGraphicsView):
         p.setPen(tp)
         p.setBrush(Qt.NoBrush)
         p.drawPath(S["travel"])
-        glow = QPen(QColor(227, 18, 43, 70), 6)
-        glow.setCosmetic(True)
-        glow.setCapStyle(Qt.RoundCap)
-        glow.setJoinStyle(Qt.RoundJoin)
-        p.setPen(glow)
-        p.drawPath(S["burn"])
-        core = QPen(QColor(theme.RED_HOT), 1.8)
-        core.setCosmetic(True)
-        core.setJoinStyle(Qt.RoundJoin)
-        p.setPen(core)
-        p.drawPath(S["burn"])
+        for col, path in S["burn"].items():          # each style in its own colour
+            c = QColor(col)
+            g = QColor(c)
+            g.setAlpha(80)
+            glow = QPen(g, 6)
+            glow.setCosmetic(True)
+            glow.setCapStyle(Qt.RoundCap)
+            glow.setJoinStyle(Qt.RoundJoin)
+            p.setPen(glow)
+            p.drawPath(path)
+            core = QPen(c.lighter(125), 1.8)
+            core.setCosmetic(True)
+            core.setJoinStyle(Qt.RoundJoin)
+            p.setPen(core)
+            p.drawPath(path)
         cur = S["cur"]
         if cur:
             b, x0, y0, x1, y1 = cur
-            pen = QPen(QColor("#ffd0d6") if b else QColor(150, 150, 170, 180), 2.2 if b else 1, 
+            si = S["si"]
+            cc = QColor(S["colors"][si]).lighter(150) if b and 0 <= si < len(S["colors"]) else QColor("#ffd0d6")
+            pen = QPen(cc if b else QColor(150, 150, 170, 180), 2.2 if b else 1, 
                        Qt.SolidLine if b else Qt.DotLine)
             pen.setCosmetic(True)
             p.setPen(pen)
@@ -421,6 +438,7 @@ class Canvas(QGraphicsView):
             return
         if e.button() in (Qt.MiddleButton, Qt.RightButton):
             self._pan = e.position()
+            self._press_at = e.position()            # right click (no drag) opens the context menu
             self.setCursor(Qt.ClosedHandCursor)
             return
         super().mousePressEvent(e)
@@ -440,8 +458,25 @@ class Canvas(QGraphicsView):
         if self._pan is not None and e.button() in (Qt.MiddleButton, Qt.RightButton):
             self._pan = None
             self.setCursor(Qt.ArrowCursor)
+            start = getattr(self, "_press_at", None)
+            if e.button() == Qt.RightButton and start is not None and \
+                    (e.position() - start).manhattanLength() < 5:
+                self._context_click(e)
             return
         super().mouseReleaseEvent(e)
+
+    def _context_click(self, e):
+        """Right click: act on the object under the cursor, keeping a multi-selection it belongs to."""
+        hit = None
+        for it in self.items(e.position().toPoint()):
+            if isinstance(it, ShapeItem) and it.isVisible():
+                hit = it
+                break
+        if hit is not None and not hit.isSelected():
+            if hit.flags() & QGraphicsItem.ItemIsSelectable:
+                self.scene().clearSelection()
+                hit.setSelected(True)
+        self.contextMenuAt.emit(e.globalPosition().toPoint(), hit is not None)
 
     def keyPressEvent(self, e):
         step = 10.0 if e.modifiers() & Qt.ShiftModifier else 1.0

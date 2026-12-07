@@ -269,7 +269,7 @@ def step5():
 
 
 timed_repaints("preview 5× frame", lambda: bar.t >= min(T, 14.0), step5)
-check("5× preview advances the head", w.canvas.sim["k"] > 0 and w.canvas.sim["burn"].elementCount() > 0,
+check("5× preview advances the head", w.canvas.sim["k"] > 0 and sum(p.elementCount() for p in w.canvas.sim["burn"].values()) > 0,
       f"t={bar.t:.1f}s of {T:.0f}s")
 order_seen = []
 for seg in w.job.timeline:

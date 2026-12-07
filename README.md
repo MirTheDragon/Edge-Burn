@@ -99,6 +99,24 @@ Atomstack app) can't use the WiFi link, and the reverse is also true.
 - **Recommended:** homing switches plus soft limits (`$20=1`). The streamer can't detect a corrupted
   coordinate that still forms valid G-code. Soft limits catch any such move that leaves the bed.
 
+## Right-click menus and selection
+
+Right-click an object on the canvas, or a row in the Layers list, for:
+- **Style ▸** set the cut style of everything selected (swatches show each style's colour);
+  **Select all '<style>'** picks every visible object with that style
+- **Group** (Ctrl+G) and **Ungroup** (Ctrl+U or Ctrl+Shift+G). On the canvas, selecting every
+  object of a group counts as selecting the group, so groups nest instead of flattening.
+  Ungroup removes the nearest group around the selection; layers are never ungrouped.
+- **Move to layer ▸** any layer, or a new one
+- **Join into one shape**, **Cut order ▸** (first / earlier / later / last), **Hide / Show**,
+  **Lock / Unlock**, **Delete**
+
+Multi-select with Ctrl-click or a drag box on the canvas, or Ctrl/Shift-click in the Layers list.
+Right-clicking outside the selection acts on the object you clicked. Right-drag still pans.
+Hidden objects can't be clicked on the canvas: show them again from the Layers list.
+
+The cut preview draws every burn in its style's colour, with a legend in the preview bar.
+
 ## Kerf compensation and overcut (per preset, Edit ▸ Presets)
 
 - **Kerf mm** is the beam width. Closed line cuts are offset by half of it, so the piece you keep

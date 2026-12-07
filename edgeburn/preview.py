@@ -62,7 +62,12 @@ class PreviewBar(QWidget):
         self.time_lbl = QLabel("00:00.0 / 00:00.0")
         self.time_lbl.setStyleSheet("font-family: Consolas, monospace;")
         lay.addWidget(self.time_lbl)
+        self.legend = QLabel("")
+        self.legend.setTextFormat(Qt.RichText)
+        self.legend.setToolTip("Burns are drawn in each style's colour")
+        lay.addWidget(self.legend)
         self.now_lbl = QLabel("")
+        self.now_lbl.setTextFormat(Qt.RichText)
         self.now_lbl.setMinimumWidth(180)
         self.now_lbl.setStyleSheet(f"color: {theme.TEXT_DIM};")
         lay.addWidget(self.now_lbl)
@@ -92,10 +97,14 @@ class PreviewBar(QWidget):
         self.anim.setEndValue(self.full_h if on else 0)
         self.anim.start()
 
-    def load(self, timeline, names):
+    def load(self, timeline, names, colors=None, styles=None):
         self.names = names
+        self.colors = list(colors or [])
         self.T = timeline[-1][6] if timeline else 0.0
-        self.canvas.sim_load(timeline)
+        self.canvas.sim_load(timeline, self.colors)
+        used = list(dict.fromkeys(zip(styles or [], self.colors)))
+        self.legend.setText("&nbsp;&nbsp;".join(
+            f"<span style='color:{c}'>■</span>&nbsp;{n}" for n, c in used))
         self.seek(0)
 
     def _speed(self, sp):
@@ -143,7 +152,8 @@ class PreviewBar(QWidget):
         self.time_lbl.setText(f"{_fmt(self.t)} / {_fmt(self.T)}  ({self.speed}×)")
         si = self.canvas.sim["si"] if self.canvas.sim else -1
         if 0 <= si < len(self.names):
-            self.now_lbl.setText(f"#{si + 1}  {self.names[si]}")
+            c = self.colors[si] if si < len(self.colors) else theme.RED
+            self.now_lbl.setText(f"<span style='color:{c}'>■</span> #{si + 1}  {self.names[si]}")
         else:
             self.now_lbl.setText("travel / done" if self.t > 0 else "")
 
