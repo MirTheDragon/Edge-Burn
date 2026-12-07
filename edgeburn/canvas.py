@@ -1,0 +1,585 @@
+"""Work-area canvas: grid + rulers like LaserGRBL, draggable shapes, broken-path markers, laser crosshair."""
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import Qt, QRectF, QPointF, Signal, QVariantAnimation, QEasingCurve
+from PySide6.QtGui import (QPainter, QPen, QColor, QPainterPath, QBrush, QFont, QTransform,
+                           QPainterPathStroker, QRadialGradient)
+from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsPathItem
+
+from . import theme
+from .model import Shape, Preset, is_closed
+
+
+class ShapeItem(QGraphicsPathItem):
+    def __init__(self, shape: Shape, canvas: "Canvas"):
+        super().__init__()
+        self.shape_ref = shape
+        self.canvas = canvas
+        self.setFlags(QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsMovable |
+                      QGraphicsItem.ItemSendsGeometryChanges)
+        self.setAcceptHoverEvents(True)
+        self.hover = False
+        self.rebuild()
+
+    def rebuild(self):
+        """Build the painter paths once; paint() only draws them (no per-frame path construction)."""
+        path = QPainterPath()
+        self.closed_path = QPainterPath()
+        self.open_path = QPainterPath()
+        self.open_ends = []
+        for pl in self.shape_ref.polys:
+            if len(pl) < 2:
+                continue
+            sub = QPainterPath()
+            sub.moveTo(*pl[0])
+            for p in pl[1:]:
+                sub.lineTo(*p)
+            path.addPath(sub)
+            if is_closed(pl):
+                self.closed_path.addPath(sub)
+            else:
+                self.open_path.addPath(sub)
+                self.open_ends += [pl[0], pl[-1]]
+        self.closed_path.setFillRule(Qt.OddEvenFill)
+        self.setPath(path)
+        self.setPos(self.shape_ref.x, self.shape_ref.y)
+        self._hit = None
+
+    def shape(self):  # wider hit area so thin lines are easy to grab
+        z = round(max(self.canvas.zoom(), 1e-6), 3)
+        if self._hit is None or self._hit[0] != z:
+            st = QPainterPathStroker()
+            st.setWidth(max(2.0, 6.0 / z))
+            self._hit = (z, st.createStroke(self.path()) + self.closed_path)
+        return self._hit[1]
+
+    def _fill_area(self):
+        return self.closed_path
+
+    def boundingRect(self):
+        return super().boundingRect().adjusted(-2, -2, 2, 2)
+
+    def hoverEnterEvent(self, e):
+        self.hover = True
+        self.update()
+
+    def hoverLeaveEvent(self, e):
+        self.hover = False
+        self.update()
+
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.ItemPositionHasChanged:
+            self.shape_ref.x = self.pos().x()
+            self.shape_ref.y = self.pos().y()
+            self.canvas.shapeMoved.emit()
+        return super().itemChange(change, value)
+
+    def paint(self, painter: QPainter, option, widget=None):
+        z = self.canvas.zoom()
+        preset = self.canvas.presets.get(self.shape_ref.preset)
+        col = QColor(preset.color if preset else theme.TEXT)
+        sel = self.isSelected()
+        skip = preset is not None and preset.mode == "skip"
+        # fill hint for engrave shapes
+        if preset and preset.mode == "fill":
+            c = QColor(col)
+            c.setAlpha(45)
+            painter.fillPath(self.closed_path, QBrush(c, Qt.Dense5Pattern if not sel else Qt.Dense4Pattern))
+        if sel:
+            glow = QPen(QColor(theme.RED), 5 / z)
+            glow.setCosmetic(False)
+            c = QColor(theme.RED)
+            c.setAlpha(90)
+            glow.setColor(c)
+            painter.setPen(glow)
+            painter.drawPath(self.path())
+        w = (2.2 if sel or self.hover else 1.3) / z
+        pen = QPen(col, w)
+        if skip:
+            pen.setStyle(Qt.DotLine)
+        painter.setPen(pen)
+        painter.drawPath(self.closed_path)
+        if self.open_ends:
+            if skip or not self.canvas.show_issues:
+                painter.drawPath(self.open_path)
+            else:
+                painter.setPen(QPen(QColor(theme.WARN), w * 1.4, Qt.DashLine))
+                painter.drawPath(self.open_path)
+                r = 4 / z
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(theme.WARN))
+                for e in self.open_ends:
+                    painter.drawRect(QRectF(e[0] - r / 2, e[1] - r / 2, r, r))
+                painter.setBrush(Qt.NoBrush)
+
+
+class Canvas(QGraphicsView):
+    shapeMoved = Signal()
+    selectionChangedSig = Signal(list)       # list of shape ids
+    cursorPos = Signal(float, float)
+    picked = Signal(float, float)
+    resized = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.scene_ = QGraphicsScene(self)
+        self.setScene(self.scene_)
+        self.setRenderHints(QPainter.Antialiasing)
+        self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
+        self.setCacheMode(QGraphicsView.CacheBackground)          # grid is drawn once per zoom/scroll, not per frame
+        self.setOptimizationFlags(QGraphicsView.DontSavePainterState)
+        self.setDragMode(QGraphicsView.RubberBandDrag)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setMouseTracking(True)
+        self.setStyleSheet(f"background: {theme.BG0}; border: none;")
+        self.bed_w, self.bed_h = 400.0, 400.0
+        self.presets: dict[str, Preset] = {}
+        self.items_by_id: dict[str, ShapeItem] = {}
+        self.order: list[Shape] = []
+        self.laser = (0.0, 0.0)
+        self.show_order = True
+        self.show_travel = True
+        self.show_issues = True
+        self.preview_paths = None       # compiled job preview
+        self._pan = None
+        self.doc = None
+        self.sim = None                 # live cut preview state
+        self.pick_mode = False
+        self.pick_point = None
+        self.fit_anim = QVariantAnimation(self)
+        self.fit_anim.setDuration(320)
+        self.fit_anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.fit_anim.valueChanged.connect(lambda r: self.fitInView(r, Qt.KeepAspectRatio))
+        import os as _os
+        from PySide6.QtGui import QPixmap
+        self.watermark = QPixmap(_os.path.join(_os.path.dirname(__file__), "assets", "logo.png"))
+        self.scene_.selectionChanged.connect(self._sel_changed)
+        self.scale(1, -1)               # machine Y up
+        self._update_scene_rect()
+
+    # ------------------------------------------------------------------ api
+    def zoom(self) -> float:
+        return abs(self.transform().m11())
+
+    def set_bed(self, w, h):
+        self.bed_w, self.bed_h = w, h
+        self.resetCachedContent()
+        self._update_scene_rect()
+        self.viewport().update()
+
+    def _update_scene_rect(self):
+        m = max(self.bed_w, self.bed_h) * 2
+        self.scene_.setSceneRect(-m, -m, 3 * m, 3 * m)
+
+    def set_shapes(self, shapes: list[Shape], presets: dict[str, Preset]):
+        self.presets = presets
+        self.order = shapes
+        self.scene_.blockSignals(True)
+        selected = {i for i, it in self.items_by_id.items() if it.isSelected()}
+        self.scene_.clear()
+        self.items_by_id = {}
+        for s in shapes:
+            it = ShapeItem(s, self)
+            self.scene_.addItem(it)
+            self.items_by_id[s.id] = it
+            if s.id in selected:
+                it.setSelected(True)
+        self.apply_doc()
+        self.scene_.blockSignals(False)
+        self.viewport().update()
+
+    def visible_shape(self, s) -> bool:
+        return self.doc.visible(s.id, s.visible) if self.doc else s.visible
+
+    def apply_doc(self):
+        """Visibility / lock from layers onto the canvas items."""
+        for sid, it in self.items_by_id.items():
+            s = it.shape_ref
+            vis = self.visible_shape(s)
+            locked = self.doc.locked(sid, s.locked) if self.doc else s.locked
+            it.setVisible(vis)
+            flags = QGraphicsItem.ItemSendsGeometryChanges
+            if not locked:
+                flags |= QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsMovable
+            elif it.isSelected():
+                it.setSelected(False)
+            it.setFlags(flags)
+            it.setOpacity(0.28 if self.sim else 1.0)
+        self.viewport().update()
+
+    def refresh(self):
+        for it in self.items_by_id.values():
+            it.update()
+        self.viewport().update()
+
+    def select_ids(self, ids):
+        self.scene_.blockSignals(True)
+        for i, it in self.items_by_id.items():
+            it.setSelected(i in ids)
+        self.scene_.blockSignals(False)
+        self.viewport().update()
+
+    def selected_ids(self) -> list[str]:
+        return [i for i, it in self.items_by_id.items() if it.isSelected()]
+
+    def _sel_changed(self):
+        self.selectionChangedSig.emit(self.selected_ids())
+
+    def set_laser(self, x, y):
+        self.laser = (x, y)
+        self.viewport().update()
+
+    def fit(self, animate: bool = True):
+        vis = [s for s in self.order if self.visible_shape(s)]
+        xs, ys = ([0.0, self.bed_w], [0.0, self.bed_h]) if not vis else ([0.0], [0.0])
+        for s in vis:
+            b = s.bbox()
+            if b:
+                xs += [b[0], b[2]]
+                ys += [b[1], b[3]]
+        r = QRectF(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+        m = max(r.width(), r.height()) * 0.08 + 10
+        target = r.adjusted(-m - 30, -m, m, m + 20)
+        if not animate or not self.isVisible():
+            self.fitInView(target, Qt.KeepAspectRatio)
+            return
+        cur = self.mapToScene(self.viewport().rect()).boundingRect()
+        self.fit_anim.stop()
+        self.fit_anim.setStartValue(cur)
+        self.fit_anim.setEndValue(target)
+        self.fit_anim.start()
+
+    # ------------------------------------------------------------------ live cut preview
+    def sim_load(self, timeline):
+        self.sim = {"tl": timeline, "T": timeline[-1][6] if timeline else 0.0, "k": 0, "t": 0.0,
+                    "burn": QPainterPath(), "travel": QPainterPath(), "head": (0.0, 0.0), "cur": None, "si": -1}
+        for it in self.items_by_id.values():
+            it.setOpacity(0.28)
+        self.sim_set_time(0.0)
+
+    def sim_stop(self):
+        self.sim = None
+        for it in self.items_by_id.values():
+            it.setOpacity(1.0)
+        self.viewport().update()
+
+    def sim_set_time(self, t):
+        S = self.sim
+        if S is None:
+            return
+        tl = S["tl"]
+        t = max(0.0, min(S["T"], t))
+        if t < S["t"]:
+            S["k"] = 0
+            S["burn"] = QPainterPath()
+            S["travel"] = QPainterPath()
+        k = S["k"]
+        n = len(tl)
+        while k < n and tl[k][6] <= t:
+            b, x0, y0, x1, y1 = tl[k][:5]
+            path = S["burn"] if b else S["travel"]
+            cp = path.currentPosition()
+            if path.elementCount() == 0 or abs(cp.x() - x0) > 1e-6 or abs(cp.y() - y0) > 1e-6:
+                path.moveTo(x0, y0)
+            path.lineTo(x1, y1)
+            k += 1
+        S["k"], S["t"] = k, t
+        if k < n and tl[k][5] < t:
+            b, x0, y0, x1, y1, t0, t1, si = tl[k]
+            f = (t - t0) / max(t1 - t0, 1e-9)
+            hx, hy = x0 + (x1 - x0) * f, y0 + (y1 - y0) * f
+            S["cur"] = (b, x0, y0, hx, hy)
+            S["head"] = (hx, hy)
+            S["si"] = si
+        else:
+            S["cur"] = None
+            if k > 0:
+                S["head"] = (tl[k - 1][3], tl[k - 1][4])
+                S["si"] = tl[k - 1][7] if k < n else -1
+        self.viewport().update()
+
+    def _draw_sim(self, p: QPainter):
+        S = self.sim
+        tp = QPen(QColor(150, 150, 170, 150), 1, Qt.DotLine)
+        tp.setCosmetic(True)
+        p.setPen(tp)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(S["travel"])
+        glow = QPen(QColor(227, 18, 43, 70), 6)
+        glow.setCosmetic(True)
+        glow.setCapStyle(Qt.RoundCap)
+        glow.setJoinStyle(Qt.RoundJoin)
+        p.setPen(glow)
+        p.drawPath(S["burn"])
+        core = QPen(QColor(theme.RED_HOT), 1.8)
+        core.setCosmetic(True)
+        core.setJoinStyle(Qt.RoundJoin)
+        p.setPen(core)
+        p.drawPath(S["burn"])
+        cur = S["cur"]
+        if cur:
+            b, x0, y0, x1, y1 = cur
+            pen = QPen(QColor("#ffd0d6") if b else QColor(150, 150, 170, 180), 2.2 if b else 1, 
+                       Qt.SolidLine if b else Qt.DotLine)
+            pen.setCosmetic(True)
+            p.setPen(pen)
+            p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+        hx, hy = S["head"]
+        z = self.zoom()
+        r = 16 / z
+        burning = bool(cur and cur[0])
+        g = QRadialGradient(QPointF(hx, hy), r)
+        g.setColorAt(0, QColor(255, 220, 220, 230 if burning else 90))
+        g.setColorAt(0.25, QColor(255, 42, 64, 160 if burning else 40))
+        g.setColorAt(1, QColor(255, 42, 64, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(g))
+        p.drawEllipse(QPointF(hx, hy), r, r)
+        cp = QPen(QColor(theme.WHITE), 1)
+        cp.setCosmetic(True)
+        p.setPen(cp)
+        p.setBrush(Qt.NoBrush)
+        a = 9 / z
+        p.drawLine(QPointF(hx - a, hy), QPointF(hx - a / 3, hy))
+        p.drawLine(QPointF(hx + a / 3, hy), QPointF(hx + a, hy))
+        p.drawLine(QPointF(hx, hy - a), QPointF(hx, hy - a / 3))
+        p.drawLine(QPointF(hx, hy + a / 3), QPointF(hx, hy + a))
+
+    # ------------------------------------------------------------------ point picking (align)
+    def start_pick(self):
+        self.pick_mode = True
+        self.setCursor(Qt.CrossCursor)
+
+    def _nearest_vertex(self, sp):
+        best = None
+        for s in self.order:
+            if not self.visible_shape(s):
+                continue
+            for pl in s.world():
+                for x, y in pl:
+                    vp = self.mapFromScene(QPointF(x, y))
+                    d = (vp.x() - sp.x()) ** 2 + (vp.y() - sp.y()) ** 2
+                    if best is None or d < best[0]:
+                        best = (d, x, y)
+        if best and best[0] <= 22 ** 2:
+            return best[1], best[2]
+        return None
+
+    def nudge(self, dx, dy):
+        for it in self.items_by_id.values():
+            if it.isSelected():
+                it.moveBy(dx, dy)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.resized.emit()
+
+    # ------------------------------------------------------------------ interaction
+    def wheelEvent(self, e):
+        f = 1.15 if e.angleDelta().y() > 0 else 1 / 1.15
+        if 0.05 < self.zoom() * f < 200:
+            self.scale(f, f)
+
+    def mousePressEvent(self, e):
+        if self.pick_mode and e.button() == Qt.LeftButton:
+            v = self._nearest_vertex(e.position())
+            if v:
+                self.pick_point = v
+                self.pick_mode = False
+                self.setCursor(Qt.ArrowCursor)
+                self.picked.emit(*v)
+                self.viewport().update()
+            return
+        if e.button() in (Qt.MiddleButton, Qt.RightButton):
+            self._pan = e.position()
+            self.setCursor(Qt.ClosedHandCursor)
+            return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        p = self.mapToScene(e.position().toPoint())
+        self.cursorPos.emit(p.x(), p.y())
+        if self._pan is not None:
+            d = e.position() - self._pan
+            self._pan = e.position()
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - int(d.x()))
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - int(d.y()))
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._pan is not None and e.button() in (Qt.MiddleButton, Qt.RightButton):
+            self._pan = None
+            self.setCursor(Qt.ArrowCursor)
+            return
+        super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):
+        step = 10.0 if e.modifiers() & Qt.ShiftModifier else 1.0
+        if e.modifiers() & Qt.ControlModifier:
+            step = 0.1
+        k = e.key()
+        moves = {Qt.Key_Left: (-step, 0), Qt.Key_Right: (step, 0), Qt.Key_Up: (0, step), Qt.Key_Down: (0, -step)}
+        if k in moves and self.selected_ids():
+            self.nudge(*moves[k])
+            return
+        super().keyPressEvent(e)
+
+    # ------------------------------------------------------------------ painting
+    def _grid_step(self):
+        px_per_mm = self.zoom()
+        for s in (1, 2, 5, 10, 20, 50, 100, 200, 500):
+            if s * px_per_mm >= 40:
+                return s
+        return 1000
+
+    def drawBackground(self, painter: QPainter, rect: QRectF):
+        painter.fillRect(rect, QColor(theme.BG0))
+        z = self.zoom()
+        step = self._grid_step()
+        minor = step / 5
+        # bed
+        bed = QRectF(0, 0, self.bed_w, self.bed_h)
+        painter.fillRect(bed, QColor("#0d0d11"))
+        for s, col in ((minor, "#121217"), (step, "#1d1d24")):
+            if s * z < 6:
+                continue
+            pen = QPen(QColor(col), 0)
+            painter.setPen(pen)
+            x = math.floor(rect.left() / s) * s
+            while x < rect.right():
+                painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+                x += s
+            y = math.floor(rect.top() / s) * s
+            while y < rect.bottom():
+                painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
+                y += s
+        pen = QPen(QColor(theme.RED_DARK), 0)
+        painter.setPen(pen)
+        painter.drawRect(bed)
+        # axes
+        painter.setPen(QPen(QColor("#3a0a12"), 0))
+        painter.drawLine(QPointF(0, rect.top()), QPointF(0, rect.bottom()))
+        painter.drawLine(QPointF(rect.left(), 0), QPointF(rect.right(), 0))
+
+    def drawForeground(self, painter: QPainter, rect: QRectF):
+        z = self.zoom()
+        # job bounding box (dashed, like LaserGRBL)
+        allb = [s.bbox() for s in self.order if s.bbox() and self.visible_shape(s) and
+                not (self.presets.get(s.preset) and self.presets[s.preset].mode == "skip")]
+        if allb:
+            x0 = min(b[0] for b in allb); y0 = min(b[1] for b in allb)
+            x1 = max(b[2] for b in allb); y1 = max(b[3] for b in allb)
+            pen = QPen(QColor("#7a7a52"), 0, Qt.DashLine)
+            painter.setPen(pen)
+            for x in (x0, x1):
+                painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+            for y in (y0, y1):
+                painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
+            out = x0 < 0 or y0 < 0 or x1 > self.bed_w or y1 > self.bed_h
+            self._job_box = (x0, y0, x1, y1, out)
+        else:
+            self._job_box = None
+
+        if self.sim:
+            self._draw_sim(painter)
+        # travel lines between shapes (order preview)
+        elif self.preview_paths:
+            for kind, pl in self.preview_paths:
+                if kind == "travel" and self.show_travel:
+                    painter.setPen(QPen(QColor(90, 90, 110, 150), 0, Qt.DotLine))
+                    painter.drawLine(QPointF(*pl[0]), QPointF(*pl[1]))
+
+        # alignment target
+        if self.pick_point:
+            px, py = self.pick_point
+            rr = 10 / z
+            pp = QPen(QColor(theme.WARN), 1.5)
+            pp.setCosmetic(True)
+            painter.setPen(pp)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawEllipse(QPointF(px, py), rr, rr)
+            painter.drawEllipse(QPointF(px, py), rr * 0.3, rr * 0.3)
+            painter.drawLine(QPointF(px - rr * 1.6, py), QPointF(px + rr * 1.6, py))
+            painter.drawLine(QPointF(px, py - rr * 1.6), QPointF(px, py + rr * 1.6))
+        # laser crosshair
+        lx, ly = self.laser
+        r = 14 / z
+        painter.setPen(QPen(QColor(theme.RED_HOT), 2 / z))
+        painter.drawLine(QPointF(lx - r, ly), QPointF(lx + r, ly))
+        painter.drawLine(QPointF(lx, ly - r), QPointF(lx, ly + r))
+        painter.drawEllipse(QPointF(lx, ly), r * 0.45, r * 0.45)
+
+        # screen-space overlays
+        painter.save()
+        painter.resetTransform()
+        vw, vh = self.viewport().width(), self.viewport().height()
+        f = QFont("Consolas")
+        f.setPointSizeF(8.5)
+        painter.setFont(f)
+        if self.show_order:
+            n = 0
+            active = self.sim["si"] if self.sim else -2
+            for s in self.order:
+                pre = self.presets.get(s.preset)
+                if not s.polys or not s.polys[0] or (pre and pre.mode == "skip") or not self.visible_shape(s):
+                    continue
+                b = s.bbox()
+                sp = self.mapFromScene(QPointF(b[0], b[3]))
+                box = QRectF(sp.x() - 2, sp.y() - 16, 22 if n + 1 < 10 else 28, 14)
+                hot = n == active
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(theme.RED if hot else theme.RED_DARK))
+                painter.drawRoundedRect(box, 3, 3)
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(QColor(theme.WHITE))
+                painter.drawText(box, Qt.AlignCenter, str(n + 1))
+                n += 1
+        if not self.order and not self.watermark.isNull():
+            side = int(min(vw, vh) * 0.32)
+            pm = self.watermark.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            painter.setOpacity(0.10)
+            painter.drawPixmap(int((vw - pm.width()) / 2), int((vh - pm.height()) / 2) - 20, pm)
+            painter.setOpacity(1.0)
+            painter.setPen(QColor(theme.TEXT_DIM))
+            painter.drawText(QRectF(0, (vh + side) / 2, vw, 24), Qt.AlignCenter,
+                             "Open a file from the FILES tab, or File ▸ Open SVG")
+        # rulers
+        rw = 46
+        painter.fillRect(QRectF(0, 0, rw, vh), QColor(theme.BG0))
+        painter.fillRect(QRectF(0, vh - 22, vw, 22), QColor(theme.BG0))
+        painter.setPen(QPen(QColor(theme.RED_DARK), 1))
+        painter.drawLine(rw, 0, rw, vh - 22)
+        painter.drawLine(rw, vh - 22, vw, vh - 22)
+        step = self._grid_step()
+        tl = self.mapToScene(0, 0)
+        br = self.mapToScene(vw, vh)
+        painter.setPen(QColor(theme.TEXT_DIM))
+        x = math.floor(tl.x() / step) * step
+        while x <= br.x():
+            sx = self.mapFromScene(QPointF(x, 0)).x()
+            if sx > rw + 10:
+                painter.drawText(QRectF(sx - 30, vh - 20, 60, 18), Qt.AlignCenter, f"{x:g}")
+            x += step
+        ylo, yhi = min(tl.y(), br.y()), max(tl.y(), br.y())
+        y = math.floor(ylo / step) * step
+        while y <= yhi:
+            sy = self.mapFromScene(QPointF(0, y)).y()
+            if sy < vh - 30:
+                painter.drawText(QRectF(0, sy - 9, rw - 6, 18), Qt.AlignRight | Qt.AlignVCenter, f"{y:g}")
+            y += step
+        painter.setPen(QColor(theme.RED))
+        painter.drawText(QRectF(0, vh - 20, rw, 18), Qt.AlignCenter, "mm")
+        # job box size / bounds warning
+        if self._job_box:
+            x0, y0, x1, y1, out = self._job_box
+            txt = f"JOB  {x1 - x0:.1f} × {y1 - y0:.1f} mm   @ X{x0:.1f} Y{y0:.1f}"
+            if out:
+                txt += "   ⚠ OUTSIDE BED"
+            painter.setPen(QColor(theme.WARN if out else theme.TEXT_DIM))
+            painter.drawText(QRectF(rw + 10, 6, 500, 16), Qt.AlignLeft, txt)
+        painter.restore()

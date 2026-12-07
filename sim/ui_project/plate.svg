@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300mm" height="200mm" viewBox="0 0 300 200">
+ <rect id="partA_outer" x="10" y="100" width="120" height="90" fill="none" stroke="red"/>
+ <rect id="partA_hole" x="30" y="120" width="40" height="40" fill="none" stroke="red"/>
+ <circle id="partA_hole_disc" cx="50" cy="140" r="8" fill="none" stroke="red"/>
+ <rect id="partB_outer" x="160" y="110" width="120" height="80" fill="none" stroke="red"/>
+ <circle id="partB_hole" cx="220" cy="150" r="15" fill="none" stroke="red"/>
+ <rect id="partC_top" x="40" y="10" width="200" height="60" fill="none" stroke="red"/>
+ <circle id="partC_hole_r" cx="200" cy="40" r="10" fill="none" stroke="red"/>
+ <circle id="partC_hole_l" cx="80" cy="40" r="10" fill="none" stroke="red"/>
+</svg>

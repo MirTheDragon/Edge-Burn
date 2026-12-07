@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300mm" height="120mm" viewBox="0 0 300 120">
+  <path id="leg_outline" d="M5 5 L20 5 L25 100 L60 100 Q120 80 160 60 L200 40 L240 50 L290 20 L290 30 L200 75 L180 110 L10 112 Z" fill="none" stroke="red"/>
+  <path id="slot_a" d="M80 90 L110 90 L112 105 L78 104 Z" fill="none" stroke="red"/>
+  <path id="slot_b" d="M130 90 L160 90 L158 106 L128 105 L130.3 90.2" fill="none" stroke="red"/>
+  <path id="slot_b_copy" d="M130 90 L160 90 L158 106 L128 105 L130.3 90.2" fill="none" stroke="red"/>
+  <g transform="translate(200,80)">
+    <path id="split_top" d="M0 0 L40 0 L40 15" fill="none" stroke="black"/>
+    <path id="split_bot" d="M40.2 15.1 L0 15 L0 0.2" fill="none" stroke="black"/>
+  </g>
+  <circle id="logo" cx="250" cy="100" r="10" fill="black"/>
+  <text x="0" y="0">ignored</text>
+</svg>

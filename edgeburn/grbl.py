@@ -1,0 +1,332 @@
+"""Qt-side controller link: transports + protocol Streamer + auto-discovery, auto-reconnect, journal, sleep block."""
+from __future__ import annotations
+
+import json
+import sys
+import time
+
+from PySide6.QtCore import QObject, QTimer, Signal
+
+from .protocol import (Streamer, JobProgram, RT_RESET, RT_STATUS, RT_HOLD, RT_RESUME, RT_JOG_CANCEL,
+                       GRBL_ERRORS, GRBL_ALARMS)
+from .transport import Scanner, make_transport, endpoint_label
+from .model import CONFIG_DIR
+
+RT_FEED_100, RT_FEED_P10, RT_FEED_M10, RT_FEED_P1, RT_FEED_M1 = b"\x90", b"\x91", b"\x92", b"\x93", b"\x94"
+RT_PWR_100, RT_PWR_P10, RT_PWR_M10, RT_PWR_P1, RT_PWR_M1 = b"\x99", b"\x9a", b"\x9b", b"\x9c", b"\x9d"
+JOURNAL = CONFIG_DIR / "journal.json"
+
+GRBL_SETTINGS = {
+    0: "Step pulse (µs)", 1: "Step idle delay (ms)", 2: "Step port invert mask", 3: "Direction invert mask",
+    4: "Step enable invert", 5: "Limit pins invert", 6: "Probe pin invert", 10: "Status report mask",
+    11: "Junction deviation (mm)", 12: "Arc tolerance (mm)", 13: "Report inches", 20: "Soft limits",
+    21: "Hard limits", 22: "Homing cycle", 23: "Homing dir invert mask", 24: "Homing feed (mm/min)",
+    25: "Homing seek (mm/min)", 26: "Homing debounce (ms)", 27: "Homing pull-off (mm)",
+    30: "Max spindle / laser S", 31: "Min spindle / laser S", 32: "Laser mode",
+    100: "X steps/mm", 101: "Y steps/mm", 102: "Z steps/mm",
+    110: "X max rate (mm/min)", 111: "Y max rate (mm/min)", 112: "Z max rate (mm/min)",
+    120: "X accel (mm/s²)", 121: "Y accel (mm/s²)", 122: "Z accel (mm/s²)",
+    130: "X max travel (mm)", 131: "Y max travel (mm)", 132: "Z max travel (mm)",
+}
+
+
+class _SleepBlock:
+    """Keep Windows from sleeping while a job runs (a sleeping laptop drops USB and WiFi)."""
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+
+    def set(self, on: bool):
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            flags = self.ES_CONTINUOUS | (self.ES_SYSTEM_REQUIRED if on else 0)
+            ctypes.windll.kernel32.SetThreadExecutionState(flags)
+        except Exception:
+            pass
+
+
+class Grbl(QObject):
+    log = Signal(str, str)
+    status = Signal(object)
+    connected = Signal(bool, str)            # up?, label
+    progress = Signal(int, int)
+    job_done = Signal(bool)
+    settings_read = Signal(object)
+    fault = Signal(object)
+    event = Signal(str, object)
+    scan_state = Signal(bool, str)           # scanning?, message
+    found = Signal(object)
+
+    def __init__(self, cfg: dict):
+        super().__init__()
+        self.cfg = cfg
+        self.t0 = time.monotonic()
+        self.transport = None
+        self.endpoint: dict | None = None
+        self.user_disconnect = True
+        self.reconnecting = False
+        self.sleep = _SleepBlock()
+        self.st = Streamer(self._write, self._clock, rx_size=int(cfg.get("rx_buffer", 127)),
+                           safe_mode=bool(cfg.get("safe_mode", False)))
+        self.st.on_log = lambda t, k: self.log.emit(t, k)
+        self.st.on_status = lambda s: self.status.emit(s)
+        self.st.on_progress = lambda a, t: self.progress.emit(a, t)
+        self.st.on_event = self._on_event
+        self.st.on_settings = self._on_settings
+        self.tick = QTimer(self, interval=20)
+        self.tick.timeout.connect(self.st.tick)
+        self.tick.start()
+        self.jtimer = QTimer(self, interval=1000)
+        self.jtimer.timeout.connect(self._write_journal)
+        self.jtimer.start()
+        self.retry = QTimer(self, interval=1500)
+        self.retry.timeout.connect(self._try_reconnect)
+        self.scanner = Scanner()
+        self.scanner.found.connect(self._scan_found)
+        self.scanner.progress.connect(lambda m: self.scan_state.emit(True, m))
+        self.scanner.finished.connect(self._scan_finished)
+        self._autoconnect_after_scan = False
+        self.homing = False
+
+    def _clock(self):
+        return time.monotonic() - self.t0
+
+    def _write(self, b: bytes):
+        if self.transport:
+            self.transport.write(b)
+
+    # ------------------------------------------------------------------ connection
+    def is_open(self) -> bool:
+        return self.st.link_up
+
+    def scan(self, autoconnect=True):
+        if self.scanner.active:
+            return
+        pref = self.cfg.get("link_pref", "auto")
+        hosts = [self.cfg.get("wifi_host", ""), "fluidnc.local", "grblesp.local"]
+        self._autoconnect_after_scan = autoconnect
+        self.scan_state.emit(True, "scanning for laser…")
+        self.scanner.scan(usb=pref in ("auto", "usb", "wifi_first"), wifi=pref in ("auto", "wifi", "wifi_first"),
+                          baud=int(self.cfg.get("baud", 115200)), hosts=hosts, stop_on_first=autoconnect)
+
+    def _scan_found(self, ep):
+        self.found.emit(ep)
+        self.log.emit(f"found laser: {endpoint_label(ep)}  {ep.get('info', '')}", "info")
+
+    def _scan_finished(self, results):
+        self.scan_state.emit(False, f"{len(results)} laser(s) found" if results else "no laser found")
+        if self._autoconnect_after_scan and results and not self.is_open():
+            self.connect_to(results[0])
+
+    def connect_to(self, ep: dict):
+        self.disconnect(user=False)
+        self.endpoint = dict(ep)
+        self.user_disconnect = False
+        self._open(reconnect=False)
+
+    def _open(self, reconnect: bool):
+        ep = self.endpoint
+        t = make_transport(ep)
+        self.transport = t
+        t.data.connect(self.st.feed)
+        t.opened.connect(lambda: self._opened(t, reconnect))
+        t.closed.connect(lambda r: self._closed(t, r))
+        if not t.open():
+            self.transport = None
+            if not reconnect:
+                self.log.emit(f"cannot open {endpoint_label(ep)}", "err")
+            return False
+        return True
+
+    def _opened(self, t, reconnect):
+        if t is not self.transport:
+            return
+        self.reconnecting = False
+        self.retry.stop()
+        self.st.link_timeout = float(self.cfg.get("timeout_usb", 2.0) if t.kind == "usb"
+                                     else self.cfg.get("timeout_wifi", 5.0))
+        self.st.link_opened(reconnect=reconnect)
+        self.log.emit(f"{'re' if reconnect else ''}connected: {t.label()}", "info")
+        if self.endpoint["kind"] == "wifi":
+            self.cfg["wifi_host"] = f"{self.endpoint['host']}:{self.endpoint.get('tcp_port', 23)}"
+        self.connected.emit(True, t.label())
+        QTimer.singleShot(1500, self.read_settings)
+
+    def _closed(self, t, reason):
+        if t is not self.transport:
+            return
+        self.transport = None
+        self.st.link_closed(reason)
+        self.connected.emit(False, reason)
+        if not self.user_disconnect:
+            self.log.emit(f"link lost ({reason}) — reconnecting…", "err")
+            self.reconnecting = True
+            self.retry.start()
+
+    def _try_reconnect(self):
+        if self.user_disconnect or self.transport is not None:
+            self.retry.stop()
+            return
+        ep = self.endpoint
+        if ep["kind"] == "usb":
+            # Windows may bring the adapter back under the same or a new COM name
+            from PySide6.QtSerialPort import QSerialPortInfo
+            names = [p.portName() for p in QSerialPortInfo.availablePorts()]
+            if ep["port"] not in names:
+                if not self.scanner.active and len(names) > 0:
+                    self.scanner.scan(usb=True, wifi=False, baud=int(ep.get("baud", 115200)))
+                    self.scanner.finished.connect(self._reconnect_scan_done)
+                return
+        self._open(reconnect=True)
+
+    def _reconnect_scan_done(self, results):
+        try:
+            self.scanner.finished.disconnect(self._reconnect_scan_done)
+        except (RuntimeError, TypeError):
+            pass
+        usb = [r for r in results if r["kind"] == "usb"]
+        if usb and self.transport is None and not self.user_disconnect:
+            self.endpoint = usb[0]
+            self._open(reconnect=True)
+
+    def disconnect(self, user=True):
+        self.user_disconnect = True
+        self.retry.stop()
+        self.reconnecting = False
+        if self.transport:
+            t = self.transport
+            t.close()
+        if user:
+            self.connected.emit(False, "disconnected")
+
+    # ------------------------------------------------------------------ commands
+    def send(self, line: str, log_as: str | None = None):
+        self.st.send(line, log_as)
+
+    def realtime(self, b: bytes):
+        self.st.realtime(b)
+
+    def read_settings(self):
+        if self.st.link_up and self.st.job_state != "running":
+            self.st.read_settings()
+
+    def home(self):
+        self.homing = True
+        self.st.send("$H")
+
+    def stop_homing(self):
+        """Abort a homing cycle (soft reset → ALARM:6; home again or $X afterwards)."""
+        self.homing = False
+        self.st.realtime(RT_RESET)
+
+    @property
+    def job_running(self):
+        return self.st.job_state == "running"
+
+    def run_job(self, program: JobProgram):
+        self.st.start(program)
+        self.sleep.set(True)
+        self._write_journal()
+
+    def resume(self) -> bool:
+        ok = self.st.resume()
+        if ok:
+            self.sleep.set(True)
+        return ok
+
+    def abort(self):
+        self.st.abort()
+        self.sleep.set(False)
+        self._clear_journal()
+
+    def soft_reset(self):
+        if self.st.job_state == "running":
+            self.abort()
+        else:
+            self.st.realtime(RT_RESET)
+
+    def set_power_override(self, target: int):
+        target = max(10, min(200, int(target)))
+        self.realtime(RT_PWR_100)
+        self._step(target - 100, RT_PWR_P10, RT_PWR_M10, RT_PWR_P1, RT_PWR_M1)
+
+    def set_feed_override(self, target: int):
+        target = max(10, min(200, int(target)))
+        self.realtime(RT_FEED_100)
+        self._step(target - 100, RT_FEED_P10, RT_FEED_M10, RT_FEED_P1, RT_FEED_M1)
+
+    def _step(self, delta, p10, m10, p1, m1):
+        tens, ones = divmod(abs(delta), 10)
+        big, small = (p10, p1) if delta > 0 else (m10, m1)
+        self.realtime(big * tens + small * ones)
+
+    # ------------------------------------------------------------------ events
+    def _on_event(self, kind, d):
+        if kind == "fault":
+            self._write_journal()
+            self.fault.emit(d)
+        elif kind == "job_done":
+            self.sleep.set(False)
+            if self.st.job is None:
+                self._clear_journal()
+            self.job_done.emit(True)
+        elif kind == "aborted":
+            self.sleep.set(False)
+            self.job_done.emit(False)
+        elif kind == "link_dead":
+            if self.transport:
+                self.transport.close()      # → _closed → reconnect loop
+                if not self.user_disconnect:
+                    self.reconnecting = True
+                    self.retry.start()
+        elif kind == "homed":
+            self.homing = False
+        self.event.emit(kind, d)
+
+    def _on_settings(self, d: dict):
+        self.settings_read.emit(d)
+        try:
+            v10 = int(float(d.get(10, "1")))
+            if not v10 & 2 and self.st.job_state != "running":
+                self.log.emit(f"enabling buffer reporting ($10={v10 | 2}) — needed for exact resume tracking", "info")
+                self.st.send(f"$10={v10 | 2}")
+            if 20 in d and int(float(d[20])) == 0:
+                self.log.emit("tip: soft limits are off ($20=0). With homing, $20=1 blocks any move outside the "
+                              "bed — including a corrupted coordinate.", "info")
+        except ValueError:
+            pass
+
+    # ------------------------------------------------------------------ journal
+    def _write_journal(self):
+        cp = self.st.checkpoint()
+        if not cp or self.st.job_state == "none":
+            return
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            cp["endpoint"] = self.endpoint
+            cp["time"] = time.time()
+            tmp = JOURNAL.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cp))
+            tmp.replace(JOURNAL)
+        except OSError:
+            pass
+
+    def _clear_journal(self):
+        try:
+            JOURNAL.unlink()
+        except OSError:
+            pass
+
+    @staticmethod
+    def read_journal() -> dict | None:
+        try:
+            return json.loads(JOURNAL.read_text())
+        except (OSError, ValueError):
+            return None
+
+    def restore_journal(self, cp: dict):
+        self.st.load_checkpoint(cp)
+        self.fault.emit(dict(self.st.fault))
+
+    def discard_journal(self):
+        self._clear_journal()

@@ -1,0 +1,64 @@
+"""End-to-end: real Qt app (offscreen) ⇄ TCP ⇄ simulated laser. The server drops the WiFi link mid-job;
+the app must detect it, reconnect, and resume to a complete, clean plate."""
+import os, sys, time, subprocess, tempfile, ast
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE)); sys.path.insert(0, HERE)
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+home = tempfile.mkdtemp()
+os.environ["HOME"] = home; os.environ["USERPROFILE"] = home
+import pathlib
+pathlib.Path.home = classmethod(lambda cls: pathlib.Path(home))
+import json
+cfgdir = pathlib.Path(home) / ".edge_burn"; cfgdir.mkdir()
+(cfgdir / "app.json").write_text(json.dumps({"link_pref": "wifi", "wifi_host": "127.0.0.1:2323", "auto_connect": True}))
+
+srv = subprocess.Popen([sys.executable, os.path.join(HERE, "tcp_sim_server.py"), "2323", "5", "3"])
+time.sleep(0.5)
+from PySide6.QtWidgets import QApplication, QMessageBox
+QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.No)   # no journal restore prompt
+from edgeburn.theme import QSS
+from edgeburn.main_window import MainWindow
+from run_failures import evaluate
+from sim_grbl import SimGrbl
+
+app = QApplication(sys.argv); app.setStyleSheet(QSS)
+w = MainWindow(); w.show()
+def pump(sec, until=None):
+    end = time.monotonic() + sec
+    while time.monotonic() < end:
+        app.processEvents(); time.sleep(0.002)
+        if until and until():
+            return True
+    return False
+ok = pump(15, lambda: w.grbl.is_open() and w.grbl.st.reconnect_stage == "ready" and w.grbl.st.flush_stage in ("done","none"))
+print("connected:", ok, w.link_lbl.text())
+w.load_svg(os.path.join(HERE, "test_plate.svg"))
+for p in w.presets:
+    p.speed = 4000; p.interval = 0.6
+w.repair_all(); w.auto_order(); w._recompile()
+pump(1.0)
+events = []
+w.grbl.event.connect(lambda k, d: events.append((round(time.monotonic(), 2), k)))
+w.grbl.log.connect(lambda t, k: print("LOG", t[:200]) if ("resume" in t or "FAULT" in t) else None)
+w.grbl.run_job(w.job.program())
+t0 = time.monotonic()
+resumed = False
+def step():
+    global resumed
+    st = w.grbl.st
+    if st.job_state == "fault":
+        okr, why = st.can_resume()
+        if okr:
+            resumed = w.grbl.resume() or resumed
+    return st.job_state == "none" and w.grbl.st.job is None and resumed
+done = pump(120, step)
+print("finished:", done, "in", round(time.monotonic() - t0, 1), "s")
+print("events:", [k for _, k in events])
+pump(1.0)
+burns = ast.literal_eval(open(os.path.join(HERE, "tcp_sim_burns.log")).read())
+d = SimGrbl(); d.burns = burns
+r = evaluate(w.job, d)
+print(f"coverage {r['coverage']:.2f}%  stray {r['stray']:.2f} mm  reburn {r['reburn']:.1f} mm")
+w.grab().save("/home/claude/test/e2e.png")
+if w.fault_dlg: w.fault_dlg.grab().save("/home/claude/test/fault_dlg.png")
+srv.kill()

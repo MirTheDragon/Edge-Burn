@@ -1,0 +1,1344 @@
+"""Main window — LaserGRBL-style layout: control column on the left, work area on the right."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtGui import QAction, QShortcut, QKeySequence, QColor, QTextCharFormat, QFont
+from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QComboBox,
+                               QPushButton, QLabel, QLineEdit, QProgressBar, QSpinBox, QPlainTextEdit,
+                               QTabWidget, QTreeWidget, QTreeWidgetItem, QSlider, QFileDialog, QMessageBox,
+                               QAbstractItemView, QSplitter, QListWidget, QListWidgetItem, QFrame)
+
+from . import theme
+from .canvas import Canvas
+from dataclasses import asdict
+from .model import (Shape, Preset, load_app, save_app, diagnose, repair, join_shapes, auto_order,
+                    save_project, load_project, active_profile, profile_presets, ORDER_MODES)
+from .svg_import import import_svg, export_svg, next_name
+from .doc import Doc
+from .explorer import FileExplorer
+from .layers import LayersPanel
+from .widgets import SlidePanel, EdgeHandle
+from .preview import PreviewBar
+from .gcode import compile_job
+from .grbl import Grbl
+from .protocol import RT_HOLD, RT_RESUME
+from .transport import endpoint_label
+from .dialogs import PresetDialog, GrblSettingsDialog, AppSettingsDialog, ProfilesDialog, FaultDialog, AlignDialog
+from .numpad import NumpadJog
+
+VERSION = "1.0"
+
+
+class ShapeTree(QTreeWidget):
+    """Shape list; drag rows to change cut order."""
+
+    def __init__(self, on_reorder):
+        super().__init__()
+        self.on_reorder = on_reorder
+        self.setColumnCount(4)
+        self.setHeaderLabels(["#", "Shape", "Preset", "Status"])
+        self.setRootIsDecorated(False)
+        self.setAlternatingRowColors(True)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setDefaultDropAction(Qt.MoveAction)
+        self.header().setStretchLastSection(True)
+        self.setColumnWidth(0, 34)
+        self.setColumnWidth(1, 150)
+        self.setColumnWidth(2, 90)
+
+    def dropEvent(self, e):
+        super().dropEvent(e)
+        self.on_reorder()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"Edge Burn v{VERSION}")
+        self.resize(1440, 900)
+        self.cfg = load_app()
+        self.profile = active_profile(self.cfg)
+        self.presets: list[Preset] = profile_presets(self.profile)
+        self.shapes: list[Shape] = []
+        self.doc = Doc()
+        self.filename = ""
+        self.current_file = ""
+        self.dirty = False
+        self.align_dlg = None
+        self.job = None
+        self.grbl = Grbl(self.cfg)
+        self.fault_dlg = None
+        self._sync_tree = False
+
+        self._build_menu()
+        self._build_ui()
+        self._wire_grbl()
+        self._refresh_presets_combo()
+        self._refresh_profiles_combo()
+        self._set_connected(False, "")
+        self.numpad = NumpadJog(self)
+        self.numpad.changed.connect(self._numpad_changed)
+        self.jog_feed.valueChanged.connect(lambda _: self._numpad_changed())
+        self.jog_step.valueChanged.connect(lambda _: self._numpad_changed())
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance().installEventFilter(self.numpad)
+        QTimer.singleShot(0, self.canvas.fit)
+        QTimer.singleShot(300, self._startup)
+
+    def _startup(self):
+        cp = Grbl.read_journal()
+        if cp and cp.get("job"):
+            r = QMessageBox.question(
+                self, "Interrupted job found",
+                "Edge Burn was closed while a job was running.\n\nRestore it so you can resume where it stopped? "
+                "(You'll need to home the machine or confirm the position first.)",
+                QMessageBox.Yes | QMessageBox.No)
+            if r == QMessageBox.Yes:
+                self.grbl.restore_journal(cp)
+                if cp.get("endpoint"):
+                    self.grbl.connect_to(cp["endpoint"])
+                return
+            self.grbl.discard_journal()
+        if self.cfg.get("auto_connect", True):
+            self.grbl.scan(autoconnect=True)
+
+    # =================================================================== UI
+    def _build_menu(self):
+        mb = self.menuBar()
+
+        def act(menu, text, fn, sc=None):
+            a = QAction(text, self)
+            a.triggered.connect(fn)
+            if sc:
+                a.setShortcut(QKeySequence(sc))
+            menu.addAction(a)
+            return a
+
+        m = mb.addMenu("Grbl")
+        act(m, "Discover lasers (network + USB)…", self.discover, "Ctrl+D")
+        act(m, "Find laser and connect", lambda: self.grbl.scan(autoconnect=not self.grbl.is_open()))
+        act(m, "Connect / disconnect", self._toggle_connect)
+        act(m, "GRBL configuration ($$)…", self._grbl_settings)
+        act(m, "Link test (discovery, latency, safe streaming test)…", self.link_test)
+        act(m, "Set up laser WiFi (over USB)…", self.wifi_setup)
+        m.addSeparator()
+        act(m, "Home ($H)", lambda: self.grbl.send("$H"))
+        act(m, "Unlock ($X)", lambda: self.grbl.send("$X"))
+        act(m, "Soft reset", self.grbl.soft_reset)
+
+        m = mb.addMenu("File")
+        act(m, "Open SVG…", self.open_svg, "Ctrl+O")
+        act(m, "Add SVG to job…", lambda: self.open_svg(add=True))
+        m.addSeparator()
+        act(m, "Save as next version (cut1 → cut2)", self.save_next, "Ctrl+S")
+        act(m, "Save — overwrite current file", self.save_overwrite, "Ctrl+Shift+S")
+        act(m, "Save as…", self.save_as)
+        m.addSeparator()
+        act(m, "Open project…", self.open_project)
+        act(m, "Save project…", self.save_project)
+        act(m, "Export G-code…", self.export_gcode, "Ctrl+E")
+        m.addSeparator()
+        act(m, "Exit", self.close)
+
+        m = mb.addMenu("Edit")
+        act(m, "Cut presets…", self.edit_presets, "Ctrl+P")
+        m.addSeparator()
+        act(m, "Repair all (join gaps, drop fragments/duplicates)", self.repair_all, "Ctrl+R")
+        act(m, "Join selected shapes into one", self.join_selected, "Ctrl+J")
+        act(m, "Auto order (current mode)", self.auto_order)
+        act(m, "Select all shapes", self._select_all)
+        act(m, "Delete selected shapes", self.delete_selected)
+
+        m = mb.addMenu("View")
+        act(m, "Fit to window", lambda: self.canvas.fit())
+        act(m, "Show / hide left panel", lambda: self.left_panel.toggle(), "Ctrl+[")
+        act(m, "Show / hide layers panel", lambda: self.right_panel.toggle(), "Ctrl+]")
+        act(m, "Live cut preview", lambda: self.preview_btn.toggle(), "Ctrl+Shift+P")
+        m.addSeparator()
+        for label, attr in (("Show cut order numbers", "show_order"), ("Show travel moves", "show_travel"),
+                            ("Highlight broken paths", "show_issues")):
+            a = QAction(label, self, checkable=True, checked=True)
+            a.toggled.connect(lambda v, at=attr: (setattr(self.canvas, at, v), self.canvas.refresh()))
+            m.addAction(a)
+
+        m = mb.addMenu("Tools")
+        act(m, "Machine profiles…", self.edit_profiles)
+        act(m, "Connection & app settings…", self.app_settings)
+        act(m, "Numpad jog on/off (Ctrl+5)", lambda: self.numpad.toggle())
+        act(m, "Align on a cut corner…", self.align_dialog)
+
+        m = mb.addMenu("?")
+        logo_path = os.path.join(os.path.dirname(__file__), "assets", "logo.png").replace("\\", "/")
+        act(m, "About Edge Burn", self.about)
+
+        corner = QWidget(mb)
+        self._corner = corner
+        cl = QHBoxLayout(corner)
+        cl.setContentsMargins(0, 0, 12, 0)
+        cl.setSpacing(8)
+        logo = QLabel()
+        from PySide6.QtGui import QPixmap
+        pm = QPixmap(os.path.join(os.path.dirname(__file__), "assets", "logo.png"))
+        if not pm.isNull():
+            logo.setPixmap(pm.scaledToHeight(22, Qt.SmoothTransformation))
+        cl.addWidget(logo)
+        t = QLabel("EDGE BURN")
+        t.setProperty("role", "title")
+        s = QLabel("//  EDGE KINETICA")
+        s.setProperty("role", "sub")
+        cl.addWidget(t)
+        cl.addWidget(s)
+        mb.setCornerWidget(corner, Qt.TopRightCorner)
+
+    def _build_ui(self):
+        root = QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        h = QHBoxLayout(root)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
+
+        # ---------------------------------------------------------- left column
+        left = QWidget()
+        left.setObjectName("leftcontent")
+        L = QVBoxLayout(left)
+        L.setContentsMargins(8, 8, 8, 8)
+        L.setSpacing(6)
+
+        g = QGridLayout()
+        g.setHorizontalSpacing(6)
+        g.addWidget(self._cap("LASER"), 0, 0)
+        self.dev_cb = QComboBox()
+        self.dev_cb.setMinimumWidth(150)
+        self.dev_cb.addItem("Auto-detect", None)
+        self.dev_cb.setToolTip("Scan finds USB and WiFi (telnet :23) controllers")
+        g.addWidget(self.dev_cb, 0, 1, 1, 3)
+        rp = QPushButton("Scan")
+        rp.setToolTip("Search USB ports and the local network for the laser")
+        rp.clicked.connect(lambda: self.grbl.scan(autoconnect=False))
+        g.addWidget(rp, 0, 4)
+        self.conn_btn = QPushButton("Connect")
+        self.conn_btn.setProperty("accent", True)
+        self.conn_btn.clicked.connect(self._toggle_connect)
+        g.addWidget(self.conn_btn, 0, 5)
+        g.addWidget(self._cap("MACHINE"), 3, 0)
+        self.prof_cb = QComboBox()
+        self.prof_cb.activated.connect(self._profile_chosen)
+        g.addWidget(self.prof_cb, 3, 1, 1, 4)
+        pe = QPushButton("Edit…")
+        pe.clicked.connect(self.edit_profiles)
+        g.addWidget(pe, 3, 5)
+        self.link_lbl = QLabel("● OFFLINE")
+        self.link_lbl.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 8pt; letter-spacing: 1px;")
+        g.addWidget(self.link_lbl, 4, 1, 1, 5)
+
+        g.addWidget(self._cap("FILE"), 1, 0)
+        self.file_le = QLineEdit()
+        self.file_le.setReadOnly(True)
+        self.file_le.setPlaceholderText("no file — File ▸ Open SVG")
+        g.addWidget(self.file_le, 1, 1, 1, 4)
+        ob = QPushButton("Open")
+        ob.clicked.connect(self.open_svg)
+        g.addWidget(ob, 1, 5)
+
+        g.addWidget(self._cap("JOB"), 2, 0)
+        self.prog = QProgressBar()
+        self.prog.setFormat("%p%")
+        self.prog.setValue(0)
+        g.addWidget(self.prog, 2, 1, 1, 2)
+        g.addWidget(self._cap("REPEAT"), 2, 3)
+        self.repeat_sb = QSpinBox()
+        self.repeat_sb.setRange(1, 99)
+        self.repeat_sb.setToolTip("Run the whole job this many times")
+        self.repeat_sb.valueChanged.connect(lambda _: self._recompile())
+        g.addWidget(self.repeat_sb, 2, 4)
+        self.run_btn = QPushButton("▶ Run")
+        self.run_btn.setProperty("accent", True)
+        self.run_btn.clicked.connect(self.run_job)
+        g.addWidget(self.run_btn, 2, 5)
+        g.setColumnStretch(1, 1)
+        L.addLayout(g)
+
+        self.cmd = QLineEdit()
+        self.cmd.setObjectName("cmd")
+        self.cmd.setPlaceholderText("type G-code / $ command, Enter to send")
+        self.cmd.returnPressed.connect(self._send_cmd)
+        L.addWidget(self.cmd)
+
+        # tabs: files / shapes / issues / console
+        self.tabs = QTabWidget()
+        L.addWidget(self.tabs, 1)
+        self.explorer = FileExplorer(self.cfg.get("explorer_dir") or self.cfg.get("last_dir", ""),
+                                     {p.name: p.color for p in self.presets},
+                                     pinned=self.cfg.get("pinned_dirs", []), recent=self.cfg.get("recent_dirs", []))
+        self.explorer.quickChanged.connect(self._quick_changed)
+        self.explorer.openRequested.connect(self.open_from_explorer)
+        self.explorer.addRequested.connect(lambda p: self.load_svg(p, add=True))
+        self.explorer.deleteRequested.connect(self.delete_file)
+        self.explorer.saveNextRequested.connect(self.save_next)
+        self.explorer.folderChanged.connect(self._explorer_folder)
+        self.tabs.addTab(self.explorer, "Files")
+
+        shp = QWidget()
+        sl = QVBoxLayout(shp)
+        sl.setContentsMargins(4, 6, 4, 4)
+        self.tree = ShapeTree(self._tree_reordered)
+        self.tree.itemSelectionChanged.connect(self._tree_sel_changed)
+        sl.addWidget(self.tree, 1)
+        r1 = QHBoxLayout()
+        r1.addWidget(self._cap("PRESET"))
+        self.preset_cb = QComboBox()
+        r1.addWidget(self.preset_cb, 1)
+        ap = QPushButton("Apply to selected")
+        ap.setProperty("accent", True)
+        ap.clicked.connect(self.apply_preset)
+        r1.addWidget(ap)
+        ep = QPushButton("Edit…")
+        ep.clicked.connect(self.edit_presets)
+        r1.addWidget(ep)
+        sl.addLayout(r1)
+        r2 = QHBoxLayout()
+        for text, fn, tip in (("▲", lambda: self.move_sel(-1), "Cut earlier"),
+                              ("▼", lambda: self.move_sel(1), "Cut later"),
+                              ("Auto order", self.auto_order, "Sort by the mode below; shapes inside others always "
+                                                              "go first"),
+                              ("Repair", self.repair_all, "Join gaps, remove fragments & duplicates"),
+                              ("Join", self.join_selected, "Merge selected shapes into one and close gaps")):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            if text in ("▲", "▼"):
+                b.setFixedWidth(34)
+            r2.addWidget(b)
+        sl.addLayout(r2)
+        r3 = QHBoxLayout()
+        r3.addWidget(self._cap("ORDER"))
+        self.order_cb = QComboBox()
+        for k, v in ORDER_MODES.items():
+            self.order_cb.addItem(v, k)
+        i = self.order_cb.findData(self.cfg.get("order_mode", "bottom_rl"))
+        self.order_cb.setCurrentIndex(max(0, i))
+        self.order_cb.currentIndexChanged.connect(self._order_mode_changed)
+        r3.addWidget(self.order_cb, 1)
+        from PySide6.QtWidgets import QCheckBox
+        self.engrave_first = QCheckBox("Engrave first")
+        self.engrave_first.setChecked(bool(self.cfg.get("order_engrave_first", True)))
+        self.engrave_first.toggled.connect(self._order_mode_changed)
+        r3.addWidget(self.engrave_first)
+        sl.addLayout(r3)
+        self.tabs.addTab(shp, "Shapes")
+
+        self.issue_list = QListWidget()
+        self.issue_list.itemClicked.connect(self._issue_clicked)
+        self.issues_idx = self.tabs.addTab(self.issue_list, "Issues")
+
+        self.console = QPlainTextEdit()
+        self.console.setObjectName("console")
+        self.console.setReadOnly(True)
+        self.console.setMaximumBlockCount(3000)
+        self.tabs.addTab(self.console, "Console")
+
+        # jog block (LaserGRBL style: feed slider · pad · step slider) + live overrides
+        jog = QHBoxLayout()
+        fcol = QVBoxLayout()
+        self.jog_feed = QSlider(Qt.Vertical)
+        self.jog_feed.setRange(100, 6000)
+        self.jog_feed.setSingleStep(100)
+        self.jog_feed.setValue(int(self.cfg.get("jog_feed", 1000)))
+        self.jog_feed_lbl = self._cap("F1000")
+        self.jog_feed_lbl.setText(f"F{self.jog_feed.value()}")
+        self.jog_feed.valueChanged.connect(lambda v: self.jog_feed_lbl.setText(f"F{v}"))
+        fcol.addWidget(self.jog_feed, 1, Qt.AlignHCenter)
+        fcol.addWidget(self.jog_feed_lbl, 0, Qt.AlignHCenter)
+        jog.addLayout(fcol)
+
+        padcol = QVBoxLayout()
+        padcol.setSpacing(4)
+        self.numpad_btn = QPushButton("NUMPAD · CTRL+5")
+        self.numpad_btn.setCheckable(True)
+        self.numpad_btn.setProperty("mini", True)
+        self.numpad_btn.setToolTip("Numpad jog: 1-9 move (tap = step, hold = continuous), 5 home / stop homing, "
+                                   "+/- speed, * / step size")
+        self.numpad_btn.clicked.connect(lambda: self.numpad.toggle())
+        padcol.addWidget(self.numpad_btn)
+        pad = QGridLayout()
+        pad.setSpacing(3)
+        arrows = {(0, 0): ("↖", -1, 1), (0, 1): ("↑", 0, 1), (0, 2): ("↗", 1, 1),
+                  (1, 0): ("←", -1, 0), (1, 2): ("→", 1, 0),
+                  (2, 0): ("↙", -1, -1), (2, 1): ("↓", 0, -1), (2, 2): ("↘", 1, -1)}
+        for (r, c), (t, dx, dy) in arrows.items():
+            b = QPushButton(t)
+            b.setProperty("jog", True)
+            b.clicked.connect(lambda _=False, x=dx, y=dy: self.jog(x, y))
+            pad.addWidget(b, r, c)
+        hb = QPushButton("⌂")
+        hb.setProperty("jog", True)
+        hb.setToolTip("Go to work origin X0 Y0")
+        hb.clicked.connect(lambda: self.grbl.send("G90 G0 X0 Y0"))
+        pad.addWidget(hb, 1, 1)
+        padcol.addLayout(pad)
+        jog.addLayout(padcol)
+
+        scol = QVBoxLayout()
+        self.jog_step = QSlider(Qt.Vertical)
+        self.steps = [0.1, 0.5, 1, 5, 10, 50, 100]
+        self.jog_step.setRange(0, len(self.steps) - 1)
+        self.jog_step.setValue(self.steps.index(self.cfg.get("jog_step", 10)) if self.cfg.get("jog_step", 10)
+                               in self.steps else 4)
+        self.jog_step_lbl = self._cap("10 mm")
+        self.jog_step_lbl.setText(f"{self.steps[self.jog_step.value()]:g} mm")
+        self.jog_step.valueChanged.connect(lambda v: self.jog_step_lbl.setText(f"{self.steps[v]:g} mm"))
+        scol.addWidget(self.jog_step, 1, Qt.AlignHCenter)
+        scol.addWidget(self.jog_step_lbl, 0, Qt.AlignHCenter)
+        jog.addLayout(scol)
+
+        ov = QVBoxLayout()
+        ov.setSpacing(2)
+        self.pwr_lbl = self._cap("LIVE POWER  100%")
+        self.pwr_sl = QSlider(Qt.Horizontal)
+        self.pwr_sl.setRange(10, 200)
+        self.pwr_sl.setValue(100)
+        self.pwr_sl.setToolTip("Real-time laser power override (GRBL 10–200%), applies mid-job")
+        self.feed_lbl = self._cap("LIVE SPEED  100%")
+        self.feed_sl = QSlider(Qt.Horizontal)
+        self.feed_sl.setRange(10, 200)
+        self.feed_sl.setValue(100)
+        self.feed_sl.setToolTip("Real-time feed override (GRBL 10–200%)")
+        self._ov_timer = QTimer(self, singleShot=True, interval=120)
+        self._ov_timer.timeout.connect(self._push_overrides)
+        self.pwr_sl.valueChanged.connect(lambda v: (self.pwr_lbl.setText(f"LIVE POWER  {v}%"), self._ov_timer.start()))
+        self.feed_sl.valueChanged.connect(lambda v: (self.feed_lbl.setText(f"LIVE SPEED  {v}%"), self._ov_timer.start()))
+        rst = QPushButton("Reset 100%")
+        rst.clicked.connect(lambda: (self.pwr_sl.setValue(100), self.feed_sl.setValue(100)))
+        for w in (self.pwr_lbl, self.pwr_sl, self.feed_lbl, self.feed_sl, rst):
+            ov.addWidget(w)
+        ov.addStretch()
+        jog.addSpacing(10)
+        jog.addLayout(ov, 1)
+
+        jw = QFrame()
+        self.jog_frame = jw
+        jw.setObjectName("jogframe")
+        jw.setLayout(jog)
+        jw.setFixedHeight(196)
+        L.addWidget(jw)
+        self.left_panel = SlidePanel(left, int(self.cfg.get("left_w", 440)), "left")
+        self.left_panel.widthChanged.connect(lambda _: self._place_dro())
+        h.addWidget(self.left_panel)
+        h.addWidget(EdgeHandle(self.left_panel))
+
+        # ---------------------------------------------------------- right: canvas + toolbar
+        right = QWidget()
+        R = QVBoxLayout(right)
+        R.setContentsMargins(0, 0, 0, 0)
+        R.setSpacing(0)
+        cw = QWidget()
+        cwl = QVBoxLayout(cw)
+        cwl.setContentsMargins(0, 0, 0, 0)
+        self.canvas = Canvas()
+        self.canvas.set_bed(self.profile["bed_w"], self.profile["bed_h"])
+        self.canvas.shapeMoved.connect(self._on_shape_moved)
+        self.canvas.selectionChangedSig.connect(self._canvas_sel_changed)
+        self.canvas.cursorPos.connect(lambda x, y: self.sb_cursor.setText(f"X{x:8.2f}  Y{y:8.2f}"))
+        self.canvas.resized.connect(self._place_dro)
+        cwl.addWidget(self.canvas)
+        # DRO overlay
+        self.dro = QLabel(self.canvas)
+        self.dro.setStyleSheet(f"background: rgba(15,15,18,220); border: 1px solid {theme.RED_DARK};"
+                               f"border-radius: {theme.RADIUS + 1}px;"
+                               f"font-family: Consolas, monospace; font-size: 10pt; padding: 6px 10px;")
+        self.dro.setTextFormat(Qt.RichText)
+        self._set_dro((0, 0, 0), (0, 0, 0))
+        R.addWidget(cw, 1)
+        self.preview_bar = PreviewBar(self.canvas)
+        self.preview_bar.closed.connect(lambda: self.preview_btn.setChecked(False))
+        R.addWidget(self.preview_bar)
+        # shortcuts scoped to canvas / shape list so they never steal keys from text fields
+        for w in (self.canvas, self.tree):
+            for key, fn in (("Delete", self.delete_selected), ("Ctrl+A", self._select_all), ("F", self.canvas.fit)):
+                sc = QShortcut(QKeySequence(key), w)
+                sc.setContext(Qt.WidgetShortcut)
+                sc.activated.connect(fn)
+
+        tb = QHBoxLayout()
+        tb.setContentsMargins(8, 6, 8, 6)
+        tb.setSpacing(4)
+        self.machine_btns = []
+        for text, tip, fn in (("RESET", "Soft reset (Ctrl-X)", self.grbl.soft_reset),
+                              ("HOME", "Homing cycle $H", lambda: self.grbl.send("$H")),
+                              ("UNLOCK", "Kill alarm lock $X", lambda: self.grbl.send("$X")),
+                              ("FRAME", "Trace job outline, laser off", self.frame_job),
+                              ("ZERO XY", "Set current position as work origin", self.zero_here),
+                              ("ORIGIN", "Go to work origin", lambda: self.grbl.send("G90 G0 X0 Y0")),
+                              ("$$", "GRBL configuration", self._grbl_settings)):
+            b = QPushButton(text)
+            b.setProperty("tool", True)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            tb.addWidget(b)
+            self.machine_btns.append(b)
+        fit = QPushButton("FIT")
+        fit.setProperty("tool", True)
+        fit.clicked.connect(self.canvas.fit)
+        tb.addWidget(fit)
+        self.preview_btn = QPushButton("PREVIEW")
+        self.preview_btn.setProperty("tool", True)
+        self.preview_btn.setCheckable(True)
+        self.preview_btn.setToolTip("Live cut preview: watch the laser path at 1×/5×/10×/20× (Ctrl+Shift+P)")
+        self.preview_btn.toggled.connect(self.toggle_preview)
+        tb.addWidget(self.preview_btn)
+        tb.addStretch()
+        self.run2 = QPushButton("▶ RUN")
+        self.pause_btn = QPushButton("❚❚ HOLD")
+        self.stop_btn = QPushButton("■ STOP")
+        for b in (self.run2, self.pause_btn, self.stop_btn):
+            b.setProperty("tool", True)
+            tb.addWidget(b)
+        self.run2.setProperty("accent", True)
+        self.stop_btn.setProperty("accent", True)
+        self.run2.clicked.connect(self.run_job)
+        self.pause_btn.setCheckable(True)
+        self.pause_btn.toggled.connect(self._hold)
+        self.stop_btn.clicked.connect(self.stop_job)
+        tbw = QWidget()
+        tbw.setLayout(tb)
+        tbw.setStyleSheet(f"background: {theme.BG1}; border-top: 1px solid {theme.RED_DARK};")
+        R.addWidget(tbw)
+        h.addWidget(right, 1)
+        # right: layers
+        self.layers = LayersPanel()
+        self.layers.changed.connect(self._layers_changed)
+        self.layers.selectShapes.connect(self._layers_select)
+        rtabs = QTabWidget()
+        rtabs.addTab(self.layers, "Layers")
+        rwrap = QWidget()
+        rl = QVBoxLayout(rwrap)
+        rl.setContentsMargins(6, 8, 6, 6)
+        rl.addWidget(rtabs)
+        self.right_panel = SlidePanel(rwrap, int(self.cfg.get("right_w", 350)), "right")
+        self.right_panel.widthChanged.connect(lambda _: self._place_dro())
+        h.addWidget(EdgeHandle(self.right_panel))
+        h.addWidget(self.right_panel)
+        for key, fn in (("Space", self._space), ("Escape", self._escape), ("P", lambda: self.preview_btn.toggle())):
+            sc = QShortcut(QKeySequence(key), right)        # canvas, preview bar and toolbar
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
+
+        # status bar
+        sb = self.statusBar()
+        self.sb_lines = QLabel("Lines: 0")
+        self.sb_time = QLabel("Est: 0s")
+        self.sb_burn = QLabel("Burn: 0 mm")
+        self.sb_cursor = QLabel("")
+        self.sb_state = QLabel("Status: Disconnected")
+        self.sb_jog = QLabel("")
+        for w in (self.sb_lines, self.sb_time, self.sb_burn):
+            sb.addWidget(w)
+        sb.addPermanentWidget(self.sb_jog)
+        sb.addPermanentWidget(self.sb_cursor)
+        sb.addPermanentWidget(self.sb_state)
+
+    def _cap(self, t):
+        l = QLabel(t)
+        l.setProperty("role", "caption")
+        return l
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_dro()
+
+    def _place_dro(self):
+        self.dro.adjustSize()
+        self.dro.move(self.canvas.width() - self.dro.width() - 12, 28)
+
+    def _set_dro(self, w, m):
+        r, d = theme.RED, theme.TEXT_DIM
+        self.dro.setText(
+            f"<table cellspacing=4><tr><td></td><td style='color:{d}'>X</td><td style='color:{d}'>Y</td></tr>"
+            f"<tr><td style='color:{r}'>WPOS</td><td>{w[0]:9.3f}</td><td>{w[1]:9.3f}</td></tr>"
+            f"<tr><td style='color:{d}'>MPOS</td><td style='color:{d}'>{m[0]:9.3f}</td>"
+            f"<td style='color:{d}'>{m[1]:9.3f}</td></tr></table>")
+        self._place_dro()
+
+    # =================================================================== shapes
+    def preset_map(self) -> dict[str, Preset]:
+        return {p.name: p for p in self.presets}
+
+    def _refresh_presets_combo(self):
+        cur = self.preset_cb.currentText()
+        self.preset_cb.clear()
+        self.preset_cb.addItems([p.name for p in self.presets])
+        if cur:
+            self.preset_cb.setCurrentText(cur)
+
+    def _rebuild(self, keep_sel=None):
+        """Model changed: refresh tree, canvas, issues and job stats."""
+        pm = self.preset_map()
+        fallback = self.presets[0].name if self.presets else ""
+        for s in self.shapes:
+            if s.preset not in pm:
+                s.preset = fallback
+        sel = set(keep_sel if keep_sel is not None else self.canvas.selected_ids())
+        self.doc.sync([s.id for s in self.shapes])
+        self.canvas.doc = self.doc
+        self.canvas.set_shapes(self.shapes, pm)
+        self.canvas.select_ids(sel)
+        self._fill_tree(sel)
+        self.layers.set_doc(self.doc, self.shapes, pm, sel)
+        self.explorer.colors = {p.name: p.color for p in self.presets}
+        self._update_issues()
+        self._recompile()
+
+    def _fill_tree(self, sel):
+        self._sync_tree = True
+        self.tree.clear()
+        pm = self.preset_map()
+        for n, s in enumerate(self.shapes, 1):
+            oc = s.open_count()
+            status = "OK" if oc == 0 else f"OPEN ×{oc}"
+            hidden = not self.doc.visible(s.id, s.visible)
+            it = QTreeWidgetItem([str(n), s.name, s.preset, "hidden" if hidden else status])
+            it.setData(0, Qt.UserRole, s.id)
+            it.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsDragEnabled)
+            p = pm.get(s.preset)
+            if p:
+                it.setForeground(2, QColor(p.color))
+            it.setForeground(3, QColor(theme.WARN if oc else theme.TEXT_DIM))
+            self.tree.addTopLevelItem(it)
+            if s.id in sel:
+                it.setSelected(True)
+        self._sync_tree = False
+
+    def _tree_reordered(self):
+        ids = [self.tree.topLevelItem(i).data(0, Qt.UserRole) for i in range(self.tree.topLevelItemCount())]
+        byid = {s.id: s for s in self.shapes}
+        self.shapes = [byid[i] for i in ids if i in byid]
+        self._mark_dirty()
+        self._rebuild()
+
+    def _tree_sel_changed(self):
+        if self._sync_tree:
+            return
+        ids = [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
+        self.canvas.select_ids(ids)
+
+    def _canvas_sel_changed(self, ids):
+        self._sync_tree = True
+        for i in range(self.tree.topLevelItemCount()):
+            it = self.tree.topLevelItem(i)
+            it.setSelected(it.data(0, Qt.UserRole) in ids)
+        self._sync_tree = False
+        self.layers.select_shapes(ids)
+        if ids:
+            s = next((s for s in self.shapes if s.id == ids[0]), None)
+            if s:
+                self.preset_cb.setCurrentText(s.preset)
+
+    def _on_shape_moved(self):
+        self._mark_dirty()
+        self._recompile_later()
+
+    def _recompile_later(self):
+        if not hasattr(self, "_rc_timer"):
+            self._rc_timer = QTimer(self, singleShot=True, interval=150)
+            self._rc_timer.timeout.connect(self._recompile)
+        self._rc_timer.start()
+
+    def visible_shapes(self):
+        return [s for s in self.shapes if self.doc.visible(s.id, s.visible)]
+
+    def _recompile(self):
+        self.job = compile_job(self.visible_shapes(), self.preset_map(), int(self.profile["s_max"]),
+                               float(self.profile.get("rapid", 3000)), repeat=self.repeat_sb.value())
+        self.canvas.preview_paths = self.job.preview
+        if self.preview_btn.isChecked():
+            t = self.preview_bar.t
+            self.preview_bar.load(self.job.timeline, self.job.shape_names)
+            self.preview_bar.seek(t)
+        self.canvas.viewport().update()
+        t = int(self.job.seconds)
+        self.sb_lines.setText(f"Lines: {len(self.job.lines)}")
+        self.sb_time.setText(f"Est: {t // 3600}h {t // 60 % 60}m {t % 60}s" if t >= 3600 else f"Est: {t // 60}m {t % 60}s")
+        self.sb_burn.setText(f"Burn: {self.job.burn_mm:.0f} mm  Travel: {self.job.travel_mm:.0f} mm")
+
+    def _update_issues(self):
+        self.issue_list.clear()
+        issues = diagnose(self.visible_shapes(), self.cfg["join_tol"])
+        for iss in issues:
+            it = QListWidgetItem(("⚠ " if iss.kind in ("open", "duplicate") else "• ") + iss.text)
+            it.setData(Qt.UserRole, iss.shape_id)
+            it.setForeground(QColor(theme.WARN if iss.kind in ("open", "duplicate") else theme.TEXT))
+            self.issue_list.addItem(it)
+        self.tabs.setTabText(self.issues_idx, f"Issues ({len(issues)})" if issues else "Issues")
+
+    def _issue_clicked(self, it):
+        sid = it.data(Qt.UserRole)
+        self.canvas.select_ids([sid])
+        self._canvas_sel_changed([sid])
+        item = self.canvas.items_by_id.get(sid)
+        if item:
+            self.canvas.centerOn(item)
+
+    def selected_shapes(self) -> list[Shape]:
+        ids = set(self.canvas.selected_ids())
+        return [s for s in self.shapes if s.id in ids]
+
+    def _select_all(self):
+        self.canvas.select_ids([s.id for s in self.shapes])
+        self._canvas_sel_changed([s.id for s in self.shapes])
+
+    def apply_preset(self):
+        name = self.preset_cb.currentText()
+        sel = self.selected_shapes()
+        if not sel:
+            self.log("Select shapes first (click, Ctrl-click or drag a box on the canvas)", "info")
+            return
+        for s in sel:
+            s.preset = name
+        self._mark_dirty()
+        self._rebuild()
+
+    def move_sel(self, d):
+        ids = set(self.canvas.selected_ids())
+        if not ids:
+            return
+        idx = list(range(len(self.shapes)))
+        order = idx if d < 0 else idx[::-1]
+        for i in order:
+            j = i + d
+            if self.shapes[i].id in ids and 0 <= j < len(self.shapes) and self.shapes[j].id not in ids:
+                self.shapes[i], self.shapes[j] = self.shapes[j], self.shapes[i]
+        self._mark_dirty()
+        self._rebuild()
+
+    def auto_order(self):
+        mode = self.order_cb.currentData()
+        vis = self.visible_shapes()
+        hidden = [s for s in self.shapes if s not in vis]
+        self.shapes = auto_order(vis, self.preset_map(), mode, self.engrave_first.isChecked(),
+                                 float(self.cfg.get("order_band", 25))) + hidden
+        self._mark_dirty()
+        self._rebuild()
+        self.log(f"Auto-ordered: {ORDER_MODES[mode]}"
+                 f"{', engrave first' if self.engrave_first.isChecked() else ''}, inner shapes before outer", "info")
+
+    def _order_mode_changed(self, *_):
+        self.cfg["order_mode"] = self.order_cb.currentData()
+        self.cfg["order_engrave_first"] = self.engrave_first.isChecked()
+        save_app(self.cfg)
+
+    def repair_all(self):
+        before = len(self.shapes)
+        self.shapes, msgs = repair(self.shapes, self.cfg["join_tol"])
+        for m in msgs:
+            self.log("repair: " + m, "info")
+        if not msgs:
+            self.log("repair: nothing to fix", "info")
+        else:
+            self._mark_dirty()
+        self._rebuild()
+        left = sum(s.open_count() for s in self.shapes)
+        self.statusBar().showMessage(f"Repair: {len(msgs)} change(s), {before - len(self.shapes)} shape(s) removed, "
+                                     f"{left} open path(s) remain", 6000)
+
+    def join_selected(self):
+        sel = self.selected_shapes()
+        if len(sel) < 2:
+            self.log("Join: select two or more shapes", "info")
+            return
+        merged, fixes = join_shapes(sel, self.cfg["join_tol"])
+        first = self.shapes.index(sel[0])
+        ids = {s.id for s in sel}
+        rest = [s for s in self.shapes if s.id not in ids]
+        rest.insert(min(first, len(rest)), merged)
+        parent = self.doc.parent.get(sel[0].id)
+        self.shapes = rest
+        self.doc.sync([s.id for s in self.shapes], parent)
+        self._mark_dirty()
+        self.log(f"Joined {len(sel)} shapes, closed {fixes} gap(s)", "info")
+        self._rebuild(keep_sel=[merged.id])
+
+    def delete_selected(self):
+        ids = set(self.canvas.selected_ids())
+        if ids:
+            self.shapes = [s for s in self.shapes if s.id not in ids]
+            self._mark_dirty()
+            self._rebuild(keep_sel=[])
+
+    # =================================================================== files
+    def open_svg(self, add=False):
+        if not add and not self._confirm_discard():
+            return
+        fn, _ = QFileDialog.getOpenFileName(self, "Open SVG", self.cfg.get("last_dir", ""), "SVG files (*.svg)")
+        if fn:
+            self.load_svg(fn, add=add, confirmed=True)
+
+    def open_from_explorer(self, path):
+        if path.lower().endswith((".eburn", ".ecut")):
+            if self._confirm_discard():
+                self._open_project_file(path)
+            return
+        self.load_svg(path)
+
+    def load_svg(self, fn, add=False, confirmed=False):
+        if not add and not confirmed and not self._confirm_discard():
+            return
+        try:
+            shapes, notes, doc = import_svg(fn)
+        except Exception as e:
+            QMessageBox.critical(self, "Import failed", str(e))
+            return
+        want = self.profile.get("default_preset", "Cut")
+        pm = self.preset_map()
+        default = want if want in pm else self.presets[0].name
+        for s in shapes:
+            if not (getattr(s, "_preset_from_file", False) and s.preset in pm):
+                s.preset = default
+        if add:
+            # bring the file's layers in under unique ids
+            ren = {gid: f"{gid}_{len(self.doc.groups)}" if gid in self.doc.groups else gid for gid in doc.groups}
+            for gid, g in doc.groups.items():
+                g.id = ren[gid]
+                self.doc.groups[g.id] = g
+            for parent, kids in doc.children.items():
+                np = ren.get(parent, parent)
+                for k in kids:
+                    self.doc._insert(ren.get(k, k), np, None)
+                self.doc.children.setdefault(np, [])
+            self.shapes += shapes
+            self._mark_dirty()
+        else:
+            if not doc.saved_order and shapes:
+                mode = self.order_cb.currentData()
+                shapes = auto_order(shapes, pm, mode, self.engrave_first.isChecked(),
+                                    float(self.cfg.get("order_band", 25)))
+                self.log(f"cut order: {ORDER_MODES[mode]}, inner shapes first (auto)", "info")
+            self.shapes = shapes
+            self.doc = doc
+            self._set_current(fn, dirty=False)
+        self.filename = fn
+        self.cfg["last_dir"] = os.path.dirname(fn)
+        save_app(self.cfg)
+        self.log(f"{'Added' if add else 'Opened'} {len(shapes)} shape(s), {len(doc.groups)} layer(s)/group(s) "
+                 f"from {os.path.basename(fn)}", "info")
+        for n in notes:
+            self.log(n, "err")
+        self._rebuild(keep_sel=[])
+        self.canvas.fit()
+        opens = sum(s.open_count() for s in shapes)
+        if opens:
+            self.statusBar().showMessage(f"{opens} open path(s) found — see Issues, or Edit ▸ Repair", 8000)
+
+    # ---------------------------------------------------------------- current file / dirty / save
+    def _set_current(self, path, dirty=False):
+        self.current_file = path or ""
+        self.dirty = dirty
+        if path:
+            self.explorer.remember(os.path.dirname(os.path.abspath(path)))
+        self.file_le.setText(os.path.basename(path) if path else "(unsaved layout)")
+        self.explorer.set_current(self.current_file, dirty)
+        if path and os.path.dirname(os.path.normpath(path)) != self.explorer.folder:
+            self.explorer.set_folder(os.path.dirname(path))
+        self._update_title()
+
+    def _mark_dirty(self):
+        if not self.dirty:
+            self.dirty = True
+            self.explorer.set_dirty(True)
+            self._update_title()
+
+    def _update_title(self):
+        name = os.path.basename(self.current_file) if self.current_file else "untitled"
+        self.setWindowTitle(f"Edge Burn v{VERSION} — {name}{' *' if self.dirty else ''}")
+        nxt = os.path.basename(next_name(self.current_file)) if self.current_file else "…"
+        self.explorer.save_btn.setText(f"Save as {nxt}")
+
+    def _confirm_discard(self) -> bool:
+        if not self.dirty or not self.shapes:
+            return True
+        nxt = os.path.basename(next_name(self.current_file)) if self.current_file else "a new file"
+        box = QMessageBox(self)
+        box.setWindowTitle("Unsaved changes")
+        box.setText(f"The layout has unsaved changes"
+                    f"{' to ' + os.path.basename(self.current_file) if self.current_file else ''}.")
+        b_save = box.addButton(f"Save as {nxt}", QMessageBox.AcceptRole)
+        b_disc = box.addButton("Discard", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(b_save)
+        box.exec()
+        if box.clickedButton() is b_save:
+            return self.save_next()
+        return box.clickedButton() is b_disc
+
+    def _save_to(self, path) -> bool:
+        try:
+            export_svg(path, self.shapes, self.doc, self.preset_map(), self.profile["bed_w"], self.profile["bed_h"])
+        except OSError as e:
+            QMessageBox.critical(self, "Save failed", f"Could not write {path}:\n{e}")
+            return False
+        self._set_current(path, dirty=False)
+        self.explorer.refresh(force=True)
+        self.log(f"saved {path}", "info")
+        self.statusBar().showMessage(f"Saved {os.path.basename(path)}", 5000)
+        return True
+
+    def save_next(self) -> bool:
+        if not self.shapes:
+            return False
+        if not self.current_file:
+            return self.save_as()
+        return self._save_to(next_name(self.current_file))
+
+    def save_overwrite(self) -> bool:
+        if not self.current_file:
+            return self.save_as()
+        if QMessageBox.question(self, "Overwrite",
+                                f"Overwrite {os.path.basename(self.current_file)}?\n\nIt is rewritten as an Edge Burn "
+                                f"layout (vectors, layers, presets, order). Text, images and styling from the "
+                                f"original file are not kept.") != QMessageBox.Yes:
+            return False
+        return self._save_to(self.current_file)
+
+    def save_as(self) -> bool:
+        start = self.explorer.folder or self.cfg.get("last_dir", "")
+        fn, _ = QFileDialog.getSaveFileName(self, "Save layout", os.path.join(start, "cut1.svg"), "SVG (*.svg)")
+        if not fn:
+            return False
+        if not fn.lower().endswith(".svg"):
+            fn += ".svg"
+        return self._save_to(fn)
+
+    def delete_file(self, path):
+        name = os.path.basename(path)
+        if QMessageBox.question(self, "Delete file", f"Delete {name} permanently?\n\n{path}\n\n"
+                                "This can't be undone (network drives have no recycle bin).",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            os.remove(path)
+        except OSError as e:
+            QMessageBox.critical(self, "Delete failed", str(e))
+            return
+        self.log(f"deleted {path}", "info")
+        if os.path.normcase(path) == os.path.normcase(self.current_file or ""):
+            self._set_current("", dirty=bool(self.shapes))
+        self.explorer.refresh(force=True)
+
+    def _quick_changed(self, pinned, recent):
+        self.cfg["pinned_dirs"] = pinned
+        self.cfg["recent_dirs"] = recent
+        save_app(self.cfg)
+
+    def _explorer_folder(self, folder):
+        self.cfg["explorer_dir"] = folder
+        save_app(self.cfg)
+
+    def save_project(self):
+        fn, _ = QFileDialog.getSaveFileName(self, "Save project", self.cfg.get("last_dir", ""),
+                                            "Edge Burn project (*.eburn *.ecut)")
+        if fn:
+            if not fn.lower().endswith((".eburn", ".ecut")):
+                fn += ".eburn"
+            save_project(fn, self.shapes, self.doc)
+            self.log(f"Saved {fn}", "info")
+
+    def open_project(self):
+        if not self._confirm_discard():
+            return
+        fn, _ = QFileDialog.getOpenFileName(self, "Open project", self.cfg.get("last_dir", ""),
+                                            "Edge Burn project (*.eburn *.ecut)")
+        if fn:
+            self._open_project_file(fn)
+
+    def _open_project_file(self, fn):
+        self.shapes, self.doc = load_project(fn)
+        self._set_current(fn, dirty=False)
+        self._rebuild(keep_sel=[])
+        self.canvas.fit()
+
+    # ---------------------------------------------------------------- layers
+    def _layers_changed(self, kind):
+        if kind == "delete":
+            gone = set(getattr(self.layers, "removed", []))
+            self.shapes = [s for s in self.shapes if s.id not in gone]
+        self._mark_dirty()
+        sel = self.canvas.selected_ids()
+        self._rebuild(keep_sel=sel)
+
+    def _layers_select(self, ids):
+        self.canvas.select_ids(ids)
+        self._sync_tree = True
+        for i in range(self.tree.topLevelItemCount()):
+            it = self.tree.topLevelItem(i)
+            it.setSelected(it.data(0, Qt.UserRole) in ids)
+        self._sync_tree = False
+
+    # ---------------------------------------------------------------- preview
+    def toggle_preview(self, on):
+        if on:
+            self._recompile()
+            if not self.job.timeline:
+                self.preview_btn.setChecked(False)
+                self.statusBar().showMessage("Nothing to preview", 3000)
+                return
+            self.preview_bar.load(self.job.timeline, self.job.shape_names)
+            self.preview_bar.show_bar(True)
+            self.preview_bar.set_playing(True)
+        else:
+            self.preview_bar.stop()
+            self.preview_bar.show_bar(False)
+
+    def _space(self):
+        if self.preview_btn.isChecked():
+            self.preview_bar.toggle()
+
+    def _escape(self):
+        if self.preview_btn.isChecked():
+            self.preview_btn.setChecked(False)
+        elif self.canvas.pick_mode:
+            self.canvas.pick_mode = False
+            self.canvas.setCursor(Qt.ArrowCursor)
+
+    def discover(self):
+        from .discover import DiscoverDialog
+        self._disc = DiscoverDialog(self)
+        self._disc.show()
+
+    def about(self):
+        logo = os.path.join(os.path.dirname(__file__), "assets", "logo.png").replace("\\", "/")
+        ek = os.path.join(os.path.dirname(__file__), "assets", "edgekinetica.png").replace("\\", "/")
+        box = QMessageBox(self)
+        box.setWindowTitle("About Edge Burn")
+        box.setTextFormat(Qt.RichText)
+        box.setText(f"<img src='{logo}' width='84'><br><b style='font-size:15pt; color:{theme.RED}'>EDGE BURN</b>"
+                    f" v{VERSION}<br>Laser control for GRBL machines<br><br>by<br><img src='{ek}' width='230'><br>"
+                    f"<a href='https://edgekinetica.com' style='color:{theme.RED_HOT}'>edgekinetica.com</a><br><br>"
+                    f"<span style='color:{theme.TEXT_DIM}'>Drag shapes on the canvas, drag rows to change cut "
+                    f"order,<br>arrows nudge 1 mm (Shift 10, Ctrl 0.1), right-drag pans, wheel zooms.</span>")
+        from PySide6.QtWidgets import QLabel as _L
+        for lbl in box.findChildren(_L):
+            lbl.setOpenExternalLinks(True)
+            lbl.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        box.exec()
+
+    def link_test(self):
+        from .linktest import LinkTest
+        self._lt = LinkTest(self)
+        self._lt.show()
+
+    def wifi_setup(self):
+        from .dialogs import WifiSetupDialog
+        WifiSetupDialog(self.grbl, self).exec()
+
+    def align_dialog(self):
+        if self.align_dlg is None or not self.align_dlg.isVisible():
+            self.align_dlg = AlignDialog(self.grbl, self.canvas, self)
+            self.align_dlg.show()
+        self.align_dlg.raise_()
+
+    def export_gcode(self):
+        self._recompile()
+        fn, _ = QFileDialog.getSaveFileName(self, "Export G-code", self.cfg.get("last_dir", ""),
+                                            "G-code (*.nc *.gcode)")
+        if fn:
+            Path(fn).write_text("\n".join(self.job.lines) + "\n")
+            self.log(f"Exported {fn}", "info")
+
+    # =================================================================== presets / settings
+    def edit_presets(self):
+        d = PresetDialog(self.presets, self)
+        d.setWindowTitle(f"Cut presets — {self.profile['name']}")
+        if d.exec():
+            old = [p.name for p in self.presets]
+            self.presets = d.result_presets()
+            renames = {o: n.name for o, n in zip(old, self.presets) if o != n.name}
+            for s in self.shapes:
+                s.preset = renames.get(s.preset, s.preset)
+            self.profile["presets"] = [asdict(p) for p in self.presets]
+            save_app(self.cfg)
+            self._refresh_presets_combo()
+            self._rebuild()
+
+    def _refresh_profiles_combo(self):
+        self.prof_cb.blockSignals(True)
+        self.prof_cb.clear()
+        for p in self.cfg["profiles"]:
+            self.prof_cb.addItem(f"{p['name']}  ·  {p['bed_w']:g}×{p['bed_h']:g}", p["name"])
+        self.prof_cb.setCurrentIndex(max(0, self.prof_cb.findData(self.cfg["active_profile"])))
+        self.prof_cb.blockSignals(False)
+
+    def _profile_chosen(self, *_):
+        name = self.prof_cb.currentData()
+        if name and name != self.cfg["active_profile"]:
+            self.cfg["active_profile"] = name
+            self._apply_profile()
+
+    def _apply_profile(self):
+        save_app(self.cfg)
+        self.profile = active_profile(self.cfg)
+        self.presets = profile_presets(self.profile)
+        names = {p.name for p in self.presets}
+        for s in self.shapes:
+            if s.preset not in names:
+                s.preset = self.profile.get("default_preset", self.presets[0].name)
+        self.canvas.set_bed(self.profile["bed_w"], self.profile["bed_h"])
+        self._refresh_presets_combo()
+        self._refresh_profiles_combo()
+        self._rebuild()
+        self.log(f"machine: {self.profile['name']} ({self.profile['bed_w']:g}×{self.profile['bed_h']:g} mm)", "info")
+
+    def edit_profiles(self):
+        d = ProfilesDialog(self.cfg, self)
+        if d.exec():
+            self.cfg["profiles"] = d.profiles
+            self.cfg["active_profile"] = d.active
+            self._apply_profile()
+
+    def app_settings(self):
+        d = AppSettingsDialog(self.cfg, self)
+        if d.exec():
+            self.cfg = d.result_cfg()
+            self.grbl.cfg = self.cfg
+            self.grbl.st.rx_cfg = int(self.cfg["rx_buffer"])
+            self.grbl.st.safe_mode = bool(self.cfg["safe_mode"])
+            save_app(self.cfg)
+            self._rebuild()
+
+    def _grbl_settings(self):
+        if not self.grbl.is_open():
+            QMessageBox.information(self, "GRBL", "Connect to the controller first.")
+            return
+        GrblSettingsDialog(self.grbl, self).exec()
+
+    # =================================================================== machine
+    def _wire_grbl(self):
+        self.grbl.log.connect(self.log)
+        self.grbl.status.connect(self._on_status)
+        self.grbl.connected.connect(self._set_connected)
+        self.grbl.progress.connect(self._on_progress)
+        self.grbl.job_done.connect(self._on_job_done)
+        self.grbl.settings_read.connect(self._on_settings)
+        self.grbl.fault.connect(self._on_fault)
+        self.grbl.scan_state.connect(self._on_scan_state)
+        self.grbl.found.connect(self._on_found)
+        self.grbl.event.connect(self._on_grbl_event)
+
+    def _on_found(self, ep):
+        label = endpoint_label(ep)
+        for i in range(self.dev_cb.count()):
+            if self.dev_cb.itemText(i) == label:
+                return
+        self.dev_cb.addItem(label, ep)
+
+    def _on_scan_state(self, scanning, msg):
+        if scanning:
+            self.link_lbl.setText(f"◌ {msg.upper()}")
+            self.link_lbl.setStyleSheet(f"color: {theme.WARN}; font-size: 8pt; letter-spacing: 1px;")
+        elif not self.grbl.is_open():
+            self.link_lbl.setText(f"● OFFLINE — {msg}")
+            self.link_lbl.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 8pt; letter-spacing: 1px;")
+
+    def _toggle_connect(self):
+        if self.grbl.is_open() or self.grbl.reconnecting:
+            if self.grbl.job_running and QMessageBox.question(
+                    self, "Disconnect", "A job is running. Disconnecting interrupts it. Continue?") != QMessageBox.Yes:
+                return
+            self.grbl.disconnect()
+            return
+        ep = self.dev_cb.currentData()
+        if ep is None:
+            self.grbl.scan(autoconnect=True)
+        else:
+            self.grbl.connect_to(ep)
+
+    def _set_connected(self, on, label):
+        self.conn_btn.setText("Disconnect" if on or self.grbl.reconnecting else "Connect")
+        for b in self.machine_btns + [self.run_btn, self.run2, self.pause_btn, self.stop_btn]:
+            b.setEnabled(on)
+        self.cmd.setEnabled(on)
+        if on:
+            self.link_lbl.setText(f"● {label.upper()}")
+            self.link_lbl.setStyleSheet(f"color: {theme.RED}; font-size: 8pt; letter-spacing: 1px;")
+        elif self.grbl.reconnecting:
+            self.link_lbl.setText("◌ LINK LOST — RECONNECTING…")
+            self.link_lbl.setStyleSheet(f"color: {theme.WARN}; font-size: 8pt; letter-spacing: 1px;")
+        else:
+            self.link_lbl.setText("● OFFLINE")
+            self.link_lbl.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 8pt; letter-spacing: 1px;")
+
+    def _on_settings(self, d):
+        try:
+            prof = self.profile
+            if 30 in d and float(d[30]) > 0 and int(float(d[30])) != int(prof["s_max"]):
+                prof["s_max"] = int(float(d[30]))
+                save_app(self.cfg)
+                self._recompile()
+                self.log(f"max S synced from controller: {prof['s_max']}", "info")
+            if 130 in d and 131 in d and float(d[130]) > 0 and float(d[131]) > 0:
+                w, h = float(d[130]), float(d[131])
+                if abs(w - prof["bed_w"]) > 0.5 or abs(h - prof["bed_h"]) > 0.5:
+                    self.log(f"controller travel is {w:g}×{h:g} mm, machine profile '{prof['name']}' says "
+                             f"{prof['bed_w']:g}×{prof['bed_h']:g} — check Tools ▸ Machine profiles", "info")
+            if 22 in d:
+                homing = float(d[22]) != 0
+                if homing != bool(prof.get("homing", True)):
+                    prof["homing"] = homing
+                    save_app(self.cfg)
+            if 32 in d and float(d[32]) != 1:
+                self.log("WARNING: $32=0 — laser mode is OFF. Enable it ($32=1) for proper laser cutting.", "err")
+        except ValueError:
+            pass
+
+    def _on_fault(self, f):
+        self.statusBar().showMessage(f"JOB INTERRUPTED — {f.get('kind')}", 0)
+        if self.fault_dlg is None or not self.fault_dlg.isVisible():
+            self.fault_dlg = FaultDialog(self.grbl, bool(self.profile.get("homing", True)), self)
+            self.fault_dlg.show()
+        self.fault_dlg.raise_()
+
+    def _on_grbl_event(self, kind, d):
+        if kind == "resumed":
+            self.statusBar().showMessage(f"Resumed at {d.get('shape') or 'job end'}", 6000)
+            self.log(f"resumed from {d.get('from_kind')} at '{d.get('shape')}'", "info")
+        elif kind == "homed":
+            self._numpad_changed()
+
+    def _on_status(self, st):
+        self.sb_state.setText(f"Status: {st['state']}")
+        col = theme.RED_HOT if st["state"].startswith(("Alarm", "Door")) else theme.TEXT
+        self.sb_state.setStyleSheet(f"color: {col};")
+        self._set_dro(st["wpos"], st["mpos"])
+        self.canvas.set_laser(st["wpos"][0], st["wpos"][1])
+        pov, fov = st["ov"][2], st["ov"][0]
+        self.pwr_lbl.setText(f"POWER {self.pwr_sl.value()}% ({pov})")
+        self.feed_lbl.setText(f"SPEED {self.feed_sl.value()}% ({fov})")
+
+    def _push_overrides(self):
+        self.grbl.set_power_override(self.pwr_sl.value())
+        self.grbl.set_feed_override(self.feed_sl.value())
+
+    def _send_cmd(self):
+        t = self.cmd.text().strip()
+        if t:
+            self.grbl.send(t)
+            self.cmd.clear()
+
+    def jog(self, dx, dy):
+        s = self.steps[self.jog_step.value()]
+        parts = []
+        if dx:
+            parts.append(f"X{dx * s:g}")
+        if dy:
+            parts.append(f"Y{dy * s:g}")
+        self.grbl.send(f"$J=G91 G21 {' '.join(parts)} F{self.jog_feed.value()}")
+
+    def zero_here(self):
+        self.grbl.send("G10 L20 P1 X0 Y0")
+
+    def frame_job(self):
+        b = [s.bbox() for s in self.shapes if s.bbox() and self.preset_map().get(s.preset, Preset("")).mode != "skip"]
+        if not b:
+            return
+        x0 = min(v[0] for v in b); y0 = min(v[1] for v in b)
+        x1 = max(v[2] for v in b); y1 = max(v[3] for v in b)
+        f = self.jog_feed.value()
+        self.grbl.send("M5")
+        for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)):
+            self.grbl.send(f"G90 G1 X{x:.3f} Y{y:.3f} F{max(f, 1000)}")
+
+    def run_job(self):
+        if not self.grbl.is_open():
+            return
+        if self.grbl.job_running or self.grbl.st.job_state == "fault":
+            self.log("A job is already running or interrupted — finish, resume or abort it first", "err")
+            return
+        if not self.grbl.st.pos_trusted:
+            QMessageBox.warning(self, "Position unknown",
+                                "The controller was reset or homing was interrupted, so the head position is "
+                                "unknown.\n\nHome the machine, or jog to your origin and press ZERO XY, then run.")
+            return
+        self._recompile()
+        prog = self.job.program()
+        if not self.job.paths:
+            QMessageBox.information(self, "Run", "Nothing to burn — load an SVG and assign presets.")
+            return
+        pm = self.preset_map()
+        opens = [s.name for s in self.shapes if s.open_count() and pm[s.preset].mode != "skip"]
+        used = sorted({s.preset for s in self.shapes if pm[s.preset].mode != "skip"})
+        summary = "\n".join(f"  {n}: {pm[n].power:g}%  F{pm[n].speed:g}  ×{pm[n].passes}" for n in used)
+        warn = f"\n\n⚠ {len(opens)} shape(s) have open paths." if opens else ""
+        b = self.canvas._job_box
+        if b and b[4]:
+            warn += "\n⚠ Job extends outside the bed."
+        bf = "" if self.grbl.st.status.get("bf") else \
+            "\n⚠ Controller isn't reporting buffer state yet — resume tracking will be more conservative."
+        if QMessageBox.question(self, "Start job",
+                                f"Machine: {self.profile['name']}  ·  link: {self.link_lbl.text()[2:]}\n\n{summary}"
+                                f"\n\n{self.sb_time.text()}  ·  repeat ×{self.repeat_sb.value()}{warn}{bf}"
+                                f"\n\nCheck focus, air assist and that the lid is closed.") != QMessageBox.Yes:
+            return
+        self.pause_btn.setChecked(False)
+        self.pwr_sl.setValue(100)
+        self.feed_sl.setValue(100)
+        self.grbl.run_job(prog)
+
+    def _hold(self, on):
+        self.grbl.realtime(RT_HOLD if on else RT_RESUME)
+        self.pause_btn.setText("▶ RESUME" if on else "❚❚ HOLD")
+
+    def stop_job(self):
+        self.grbl.abort()
+        self.pause_btn.setChecked(False)
+        self.log("STOP: feed hold + reset, job aborted", "err")
+
+    def _numpad_changed(self):
+        on = self.numpad.enabled
+        homing = " · HOMING (5 = stop)" if self.grbl.homing else ""
+        self.sb_jog.setText(f"NUMPAD JOG  F{self.jog_feed.value()}  {self.steps[self.jog_step.value()]:g} mm{homing}"
+                            if on else "")
+        self.sb_jog.setStyleSheet(f"color: {theme.WHITE}; background: {theme.RED_DARK};" if on else "")
+        self.jog_frame.setStyleSheet(f"QFrame#jogframe {{ border: 1px solid {theme.RED}; "
+                                     f"border-radius: {theme.RADIUS}px; }}" if on else "")
+        self.numpad_btn.setChecked(on)
+
+    def _on_progress(self, a, t):
+        self.prog.setMaximum(max(t, 1))
+        self.prog.setValue(a)
+
+    def _on_job_done(self, ok):
+        self.statusBar().showMessage("Job complete" if ok else "Job stopped", 8000)
+        if ok:
+            self.prog.setValue(self.prog.maximum())
+
+    # =================================================================== console
+    def log(self, text, kind="info"):
+        colors = {"tx": theme.TEXT_DIM, "rx": theme.TEXT, "info": theme.RED, "err": theme.WARN}
+        fmt = QTextCharFormat()
+        fmt.setForeground(QColor(colors.get(kind, theme.TEXT)))
+        prefix = {"tx": "> ", "rx": "", "info": "// ", "err": "!! "}.get(kind, "")
+        cur = self.console.textCursor()
+        cur.movePosition(cur.MoveOperation.End)
+        cur.insertText(prefix + text + "\n", fmt)
+        self.console.setTextCursor(cur)
+        self.console.ensureCursorVisible()
+
+    def closeEvent(self, e):
+        if self.grbl.job_running:
+            if QMessageBox.question(self, "Exit", "A job is running. Stop it and exit?") != QMessageBox.Yes:
+                e.ignore()
+                return
+            self.grbl.abort()
+        if not self._confirm_discard():
+            e.ignore()
+            return
+        self.cfg["left_w"] = self.left_panel.full
+        self.cfg["right_w"] = self.right_panel.full
+        self.cfg["jog_feed"] = self.jog_feed.value()
+        self.cfg["jog_step"] = self.steps[self.jog_step.value()]
+        save_app(self.cfg)
+        self.grbl.disconnect()
+        super().closeEvent(e)
