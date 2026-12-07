@@ -53,7 +53,7 @@ for f in os.listdir(os.path.join(WINPY, "Library", "bin")):
 os.makedirs(os.path.join(RT, "Lib", "site-packages"))
 # the app ships its own Python: ignore user site / env, compile on first run
 with open(os.path.join(RT, "Lib", "site-packages", "README.txt"), "w") as f:
-    f.write("Edge Burn bundled packages: PySide6 (Qt for Python), shiboken6, svgelements.\n")
+    f.write("Edge Burn bundled packages: PySide6 (Qt for Python), shiboken6, svgelements, pyclipper (Clipper by Angus Johnson, Boost licence).\n")
 
 # ---------------------------------------------------------------- PySide6 (trimmed)
 SP = os.path.join(RT, "Lib", "site-packages")

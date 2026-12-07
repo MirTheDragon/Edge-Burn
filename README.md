@@ -99,6 +99,22 @@ Atomstack app) can't use the WiFi link, and the reverse is also true.
 - **Recommended:** homing switches plus soft limits (`$20=1`). The streamer can't detect a corrupted
   coordinate that still forms valid G-code. Soft limits catch any such move that leaves the bed.
 
+## Kerf compensation and overcut (per preset, Edit ▸ Presets)
+
+- **Kerf mm** is the beam width. Closed line cuts are offset by half of it, so the piece you keep
+  comes out at the drawn size. **Part** mode (default): outlines grow and holes shrink. Holes count
+  even when they're separate objects, since containment is worked out across the whole job.
+  **Pocket** mode does the opposite, for the opening an inlay or press-fit part goes into.
+  Open paths and fill engraving aren't touched. A hole smaller than the kerf disappears from
+  the job, with a warning in the console.
+- **Tools ▸ Kerf test** measures the beam width: add the test square, cut it, measure it with
+  calipers, and enter the size. The kerf is worked out (it also accounts for any kerf the preset
+  already has) and saved to the preset.
+- **Overcut mm** keeps burning past the start of every closed cut, so the start and end overlap
+  and the loop always closes. New Cut and Double Cut presets start at 0.5 mm.
+  Existing presets keep 0 until you set it.
+- The live preview, the bed check and the time estimate all use the compensated paths.
+
 ## Bed check
 
 Every compiled move (burns, fill hatching and the travel into each shape) is checked against the

@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass, field
 
 from .model import Shape, Preset, Polyline, is_closed, dist
+from . import kerf as _kerf
 from .protocol import JobProgram, PathInfo
 
 
@@ -26,6 +27,7 @@ class Job:
     timeline: list[tuple] = field(default_factory=list)
     shape_names: list[str] = field(default_factory=list)
     shape_ids: list[str] = field(default_factory=list)    # parallel to shape_names
+    notes: list[str] = field(default_factory=list)        # compile warnings (e.g. kerf collapsed a hole)
 
     def out_of_bed(self, bed_w: float, bed_h: float, tol: float = 0.01) -> dict[str, float]:
         """Shapes whose moves leave the bed: {shape id: worst overshoot in mm}.
@@ -46,6 +48,17 @@ class Job:
                 sid = self.shape_ids[si]
                 out[sid] = max(out.get(sid, 0.0), d)
         return out
+
+    def extents(self) -> dict[str, tuple[float, float, float, float]]:
+        """Per shape: the box its compiled moves cover (burns + the travel into it)."""
+        ext: dict[str, list[float]] = {}
+        for burn, x0, y0, x1, y1, _t0, _t1, si in self.timeline:
+            if si < 0:
+                continue
+            e = ext.setdefault(self.shape_ids[si], [math.inf, math.inf, -math.inf, -math.inf])
+            for x, y in (((x0, y0), (x1, y1)) if burn else ((x1, y1),)):
+                e[0] = min(e[0], x); e[1] = min(e[1], y); e[2] = max(e[2], x); e[3] = max(e[3], y)
+        return {k: tuple(v) for k, v in ext.items()}
 
     def program(self) -> JobProgram:
         return JobProgram.build(self.lines, self.line_path, self.paths)
@@ -134,6 +147,21 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
     air_on = False
     T = [0.0]
 
+    # geometry once per shape; kerf compensation needs every burned closed loop to tell outlines
+    # from holes, including holes that are separate objects
+    burned = [s for s in shapes if presets.get(s.preset) and presets[s.preset].mode != "skip"]
+    worlds = {s.id: s.world() for s in burned}
+    if any(presets[s.preset].mode == "line" and presets[s.preset].kerf > 0 for s in burned):
+        all_loops = [pl for s in burned for pl in worlds[s.id] if is_closed(pl)]
+        comp, notes = _kerf.compensate(
+            [worlds[s.id] for s in burned],
+            [presets[s.preset].kerf if presets[s.preset].mode == "line" else 0.0 for s in burned],
+            [presets[s.preset].kerf_mode for s in burned], all_loops)
+        for s, polys in zip(burned, comp):
+            worlds[s.id] = polys
+        for n in sorted(set(notes)):
+            job.notes.append(f"kerf: {n}")
+
     def tl(burn, a, b, rate, si):
         d = dist(a, b)
         if d <= 0:
@@ -149,7 +177,7 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
             p = presets.get(shape.preset)
             if p is None or p.mode == "skip":
                 continue
-            world = shape.world()
+            world = worlds[shape.id]
             if p.mode == "fill":
                 paths = hatch(world, p.interval, p.angle)
                 if paths and dist(pos, paths[-1][-1]) < dist(pos, paths[0][0]):
@@ -170,6 +198,8 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
                 if p.passes > 1:
                     emit(f"; pass {n + 1}/{p.passes}")
                 for pl in paths:
+                    if p.mode == "line" and p.overcut > 0:
+                        pl = _kerf.overcut(pl, p.overcut)
                     # drop consecutive points that would format identically (zero-length moves make no
                     # planner block, which would throw off executing-line tracking)
                     pts = [pl[0]]

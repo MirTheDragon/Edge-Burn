@@ -1,9 +1,9 @@
 """Sliding side panels and edge handles."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal, QVariantAnimation, QEasingCurve, QPoint, QRect
-from PySide6.QtGui import QPainter, QColor, QPen, QFont
-from PySide6.QtWidgets import QWidget, QSizePolicy
+from PySide6.QtCore import Qt, Signal, QVariantAnimation, QEasingCurve, QPoint, QRect, QObject, QEvent
+from PySide6.QtGui import QPainter, QColor, QPen, QFont, QKeyEvent
+from PySide6.QtWidgets import QWidget, QSizePolicy, QDoubleSpinBox, QApplication
 
 from . import theme
 
@@ -126,3 +126,23 @@ class EdgeHandle(QWidget):
         p.setFont(f)
         p.setPen(QColor(theme.RED if self.hover else theme.TEXT_DIM))
         p.drawText(self.rect(), Qt.AlignCenter, "‹" if left_arrow else "›")
+
+
+class DecimalKeyFix(QObject):
+    """App-wide: in decimal number boxes, both '.' and ',' type the system's decimal separator.
+
+    With Danish (and most European) number formats Qt expects '19,88', so the full stop on the main
+    keyboard was silently dropped and 19.88 became 198."""
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.KeyPress and ev.text() in (".", ",") and \
+                not ev.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            box = obj if isinstance(obj, QDoubleSpinBox) else obj.parent() if isinstance(obj.parent(), QDoubleSpinBox) else None
+            if box is not None:
+                dp = box.locale().decimalPoint()
+                if ev.text() != dp:
+                    fixed = QKeyEvent(QEvent.KeyPress, Qt.Key_Comma if dp == "," else Qt.Key_Period,
+                                      ev.modifiers(), dp)
+                    QApplication.sendEvent(obj, fixed)
+                    return True
+        return False

@@ -26,6 +26,9 @@ class Preset:
     air: bool = False           # M8 air assist
     color: str = "#e3122b"
     priority: int = 50          # used by auto-order: low runs first
+    kerf: float = 0.0           # beam width, mm (line mode, closed paths). 0 = no compensation
+    kerf_mode: str = "part"     # "part": keep what's inside outlines / around holes; "pocket": the opposite
+    overcut: float = 0.0        # keep burning this far past the start of a closed path, mm
 
     @staticmethod
     def from_dict(d: dict) -> "Preset":
@@ -36,8 +39,8 @@ class Preset:
 DEFAULT_PRESETS = [
     Preset("Engrave", mode="fill", power=30, speed=3000, passes=1, interval=0.1, color="#9a9aa6", priority=10),
     Preset("Score", mode="line", power=20, speed=2000, passes=1, color="#f2f2f5", priority=20),
-    Preset("Cut", mode="line", power=100, speed=400, passes=1, color="#e3122b", priority=40),
-    Preset("Double Cut", mode="line", power=100, speed=400, passes=2, color="#ff6a1a", priority=45),
+    Preset("Cut", mode="line", power=100, speed=400, passes=1, color="#e3122b", priority=40, overcut=0.5),
+    Preset("Double Cut", mode="line", power=100, speed=400, passes=2, color="#ff6a1a", priority=45, overcut=0.5),
     Preset("Ignore", mode="skip", color="#3a3a44", priority=99),
 ]
 

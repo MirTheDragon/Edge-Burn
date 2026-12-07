@@ -113,6 +113,7 @@ def selftest() -> int:
         import PySide6
         from PySide6 import QtCore, QtGui, QtWidgets, QtNetwork, QtSerialPort  # noqa: F401
         import svgelements  # noqa: F401
+        import pyclipper  # noqa: F401
         sys.path.insert(0, HERE)
         import edgeburn.main_window, edgeburn.protocol, edgeburn.transport, edgeburn.discover  # noqa: F401,E401
         out.append(f"ok  Python {sys.version.split()[0]}  PySide6 {PySide6.__version__}  Qt {QtCore.qVersion()}")

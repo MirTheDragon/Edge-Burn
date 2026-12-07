@@ -86,6 +86,9 @@ class MainWindow(QMainWindow):
         self.jog_step.valueChanged.connect(lambda _: self._numpad_changed())
         from PySide6.QtWidgets import QApplication
         QApplication.instance().installEventFilter(self.numpad)
+        from .widgets import DecimalKeyFix
+        self._decimal_fix = DecimalKeyFix(self)
+        QApplication.instance().installEventFilter(self._decimal_fix)
         QTimer.singleShot(0, self.canvas.fit)
         QTimer.singleShot(300, self._startup)
 
@@ -172,6 +175,7 @@ class MainWindow(QMainWindow):
         act(m, "Connection & app settings…", self.app_settings)
         act(m, "Numpad jog on/off (Ctrl+5)", lambda: self.numpad.toggle())
         act(m, "Align on a cut corner…", self.align_dialog)
+        act(m, "Kerf test (measure beam width)…", self.kerf_test)
 
         m = mb.addMenu("?")
         logo_path = os.path.join(os.path.dirname(__file__), "assets", "logo.png").replace("\\", "/")
@@ -658,6 +662,10 @@ class MainWindow(QMainWindow):
                                float(self.profile.get("rapid", 3000)), repeat=self.repeat_sb.value())
         self.canvas.preview_paths = self.job.preview
         self.canvas.set_out_of_bed(self.job.out_of_bed(float(self.profile["bed_w"]), float(self.profile["bed_h"])))
+        if self.job.notes != getattr(self, "_last_notes", []):
+            for n in self.job.notes:
+                self.log(n, "err")
+            self._last_notes = list(self.job.notes)
         if self.preview_btn.isChecked():
             t = self.preview_bar.t
             self.preview_bar.load(self.job.timeline, self.job.shape_names)
@@ -1066,6 +1074,45 @@ class MainWindow(QMainWindow):
             self._refresh_presets_combo()
             self._rebuild()
 
+    def kerf_test(self):
+        from .dialogs import KerfTestDialog
+        sel = self.canvas.selected_ids()
+        cur = next((s.preset for s in self.shapes if sel and s.id == sel[0]), "Cut")
+        d = KerfTestDialog(self.presets, cur, self)
+        r = d.exec()
+        if r == 2 or d.add_requested:
+            self._add_kerf_square(d.nominal.value(), d.preset.currentText())
+            return
+        k = d.kerf()
+        if r and k is not None:
+            for p in self.presets:
+                if p.name == d.preset.currentText():
+                    p.kerf = round(k, 3)
+            self.profile["presets"] = [asdict(p) for p in self.presets]
+            save_app(self.cfg)
+            self._refresh_presets_combo()
+            self._rebuild()
+            self.log(f"kerf for '{d.preset.currentText()}' set to {k:.3f} mm", "info")
+
+    def _add_kerf_square(self, size: float, preset: str):
+        """A test square on a free spot of the bed (right of the current job, or the front-left corner)."""
+        bw, bh = float(self.profile["bed_w"]), float(self.profile["bed_h"])
+        boxes = [s.bbox() for s in self.visible_shapes() if s.bbox()]
+        x, y = 5.0, 5.0
+        if boxes:
+            x1 = max(b[2] for b in boxes)
+            y0 = min(b[1] for b in boxes)
+            if x1 + 5 + size <= bw:
+                x, y = x1 + 5, max(0.0, y0)
+        sq = [(0.0, 0.0), (size, 0.0), (size, size), (0.0, size), (0.0, 0.0)]
+        sh = Shape(f"kerf test {size:g} mm", [sq], preset, x, y)
+        self.shapes.append(sh)
+        self.doc.add_shape(sh.id, None)
+        self._mark_dirty()
+        self._rebuild(keep_sel=[sh.id])
+        self.statusBar().showMessage(f"Test square added at X{x:g} Y{y:g}: cut it, measure it, then open "
+                                     f"Tools ▸ Kerf test again and enter the size", 12000)
+
     def _refresh_profiles_combo(self):
         self.prof_cb.blockSignals(True)
         self.prof_cb.clear()
@@ -1261,17 +1308,73 @@ class MainWindow(QMainWindow):
                     f"{self.profile['bed_w']:g} × {self.profile['bed_h']:g} mm bed:")
         box.setInformativeText(f"{lines}\n\nFix shows them highlighted in the editor so you can move them back. "
                                f"Continue {action}s anyway, and the head may hit the frame.")
+        movable = self._onto_bed_moves(out)
+        nudge = box.addButton("Move onto bed", QMessageBox.ActionRole) if movable else None
+        if nudge is not None:
+            together = len(movable) > len(out) or len(set(movable.values())) == 1
+            nudge.setToolTip("Shift the whole job just far enough to fit on the bed (everything moves together)"
+                             if together else
+                             "The whole job doesn't fit on the bed, so only the objects that stick out are "
+                             "moved, each just far enough to fit")
         fix = box.addButton("Fix", QMessageBox.AcceptRole)
         cont = box.addButton(f"Continue {action}", QMessageBox.DestructiveRole)
         box.addButton(QMessageBox.Cancel)
         box.setDefaultButton(fix)
         box.exec()
+        if nudge is not None and box.clickedButton() is nudge:
+            self.move_onto_bed(movable)
+            return False
         if box.clickedButton() is cont:
             self.log(f"{action}: continuing with {len(out)} object(s) outside the bed", "err")
             return True
         if box.clickedButton() is fix:
             self.show_out_of_bed(out)
         return False
+
+    def _onto_bed_moves(self, out) -> dict[str, tuple[float, float]]:
+        """Shifts that bring the job onto the bed: {shape id: (dx, dy)}.
+
+        If the whole job fits on the bed, everything moves together by one shift, so holes
+        and parts that are separate objects stay exactly where they are relative to each
+        other. Otherwise only the objects that stick out move, each on its own; objects
+        bigger than the bed are left out."""
+        bw, bh = float(self.profile["bed_w"]), float(self.profile["bed_h"])
+        ext = self.job.extents()
+        m = 0.001                                       # land a hair inside, not exactly on the edge
+
+        def shift(x0, y0, x1, y1):
+            dx = (-x0 + m) if x0 < 0 else (bw - x1 - m) if x1 > bw else 0.0
+            dy = (-y0 + m) if y0 < 0 else (bh - y1 - m) if y1 > bh else 0.0
+            return dx, dy
+
+        if ext:
+            X0 = min(e[0] for e in ext.values()); Y0 = min(e[1] for e in ext.values())
+            X1 = max(e[2] for e in ext.values()); Y1 = max(e[3] for e in ext.values())
+            if X1 - X0 <= bw and Y1 - Y0 <= bh:
+                d = shift(X0, Y0, X1, Y1)
+                return {sid: d for sid in ext}
+        moves = {}
+        for sid in out:
+            if sid in ext:
+                x0, y0, x1, y1 = ext[sid]
+                if x1 - x0 <= bw and y1 - y0 <= bh:
+                    moves[sid] = shift(x0, y0, x1, y1)
+        return moves
+
+    def move_onto_bed(self, moves: dict[str, tuple[float, float]]):
+        by_id = {s.id: s for s in self.shapes}
+        for sid, (dx, dy) in moves.items():
+            s = by_id.get(sid)
+            if s:
+                s.x += dx
+                s.y += dy
+        self._mark_dirty()
+        self._rebuild(keep_sel=list(moves))
+        far = max((max(abs(dx), abs(dy)) for dx, dy in moves.values()), default=0)
+        together = len(set(moves.values())) == 1
+        what = "the job" if together else f"{len(moves)} object(s)"
+        self.log(f"moved {what} onto the bed (shift {far:.2f} mm)", "info")
+        self.statusBar().showMessage(f"Moved {what} onto the bed, shift {far:.2f} mm", 8000)
 
     def show_out_of_bed(self, out=None):
         """Select and frame the objects that leave the bed (they are drawn in the OUT colour)."""

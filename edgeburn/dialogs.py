@@ -11,20 +11,25 @@ from .model import Preset
 from .grbl import GRBL_SETTINGS
 from . import theme
 
-PRESET_COLS = ["Name", "Mode", "Power %", "Speed mm/min", "Passes", "Interval mm", "Angle °", "Air", "Color", "Order"]
+PRESET_COLS = ["Name", "Mode", "Power %", "Speed mm/min", "Passes", "Interval mm", "Angle °", "Air", "Color", "Order",
+               "Kerf mm", "Kerf side", "Overcut mm"]
 
 
 class PresetDialog(QDialog):
     def __init__(self, presets: list[Preset], parent=None):
         super().__init__(parent)
         self.setWindowTitle("Cut presets")
-        self.resize(980, 380)
+        self.resize(1320, 400)
         lay = QVBoxLayout(self)
         t = QLabel("CUT PRESETS")
         t.setProperty("role", "title")
         lay.addWidget(t)
         sub = QLabel("Line = follow the vector  ·  Fill = hatch engrave inside closed shapes  ·  "
-                     "Skip = never burn. Order = auto-order priority (low runs first).")
+                     "Skip = never burn. Order = auto-order priority (low runs first).\n"
+                     "Kerf = beam width: closed cuts are offset by half of it so parts come out at their drawn size "
+                     "(Part: outlines grow, holes shrink · Pocket: the opposite, for the opening a part fits into). "
+                     "Overcut = burn past the start of a closed cut so it always closes.")
+        sub.setWordWrap(True)
         sub.setProperty("role", "sub")
         lay.addWidget(sub)
         self.table = QTableWidget(0, len(PRESET_COLS))
@@ -71,6 +76,16 @@ class PresetDialog(QDialog):
         self.table.setCellWidget(r, 8, cb)
         pr = QSpinBox(); pr.setRange(0, 999); pr.setValue(p.priority)
         self.table.setCellWidget(r, 9, pr)
+        kf = dspin(p.kerf, 0, 2, 3, 0.01)
+        kf.setToolTip("Beam width in mm. Measure it with Tools ▸ Kerf test, or set 0 for no compensation.")
+        self.table.setCellWidget(r, 10, kf)
+        side = QComboBox(); side.addItems(["part", "pocket"]); side.setCurrentText(p.kerf_mode)
+        side.setToolTip("part: the piece you keep is drawn (outlines grow, holes shrink)\n"
+                        "pocket: the opening is drawn, e.g. where an inlay or press-fit part goes")
+        self.table.setCellWidget(r, 11, side)
+        oc = dspin(p.overcut, 0, 10, 2, 0.1)
+        oc.setToolTip("Keep cutting this far past the start of a closed path so the end always closes.")
+        self.table.setCellWidget(r, 12, oc)
 
     def _pick(self, b: QPushButton):
         c = QColorDialog.getColor(QColor(b.text()), self)
@@ -83,7 +98,8 @@ class PresetDialog(QDialog):
         return Preset(name=self.table.item(r, 0).text().strip(), mode=w(r, 1).currentText(),
                       power=w(r, 2).value(), speed=w(r, 3).value(), passes=w(r, 4).value(),
                       interval=w(r, 5).value(), angle=w(r, 6).value(), air=w(r, 7).isChecked(),
-                      color=w(r, 8).text(), priority=w(r, 9).value())
+                      color=w(r, 8).text(), priority=w(r, 9).value(), kerf=w(r, 10).value(),
+                      kerf_mode=w(r, 11).currentText(), overcut=w(r, 12).value())
 
     def _dup(self):
         r = self.table.currentRow()
@@ -701,3 +717,75 @@ class WifiSetupDialog(QDialog):
         except (RuntimeError, TypeError):
             pass
         super().done(r)
+
+
+class KerfTestDialog(QDialog):
+    """Measure the beam width: cut a square, measure it, and the kerf falls out.
+
+    A square drawn N mm wide, cut with the preset's current kerf k0 by a beam w wide, comes out
+    N + k0 - w mm wide. So w = N + k0 - measured, whatever kerf the preset already has."""
+
+    def __init__(self, presets: list[Preset], current: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Kerf test")
+        self.presets = {p.name: p for p in presets if p.mode == "line"}
+        lay = QVBoxLayout(self)
+        t = QLabel("KERF TEST")
+        t.setProperty("role", "title")
+        lay.addWidget(t)
+        sub = QLabel("1. Add the test square and cut it with the preset below.\n"
+                     "2. Measure the square you cut out with calipers, across both directions, and average.\n"
+                     "3. Enter the measurement: the kerf (beam width) is worked out and can be saved to the preset.")
+        sub.setProperty("role", "sub")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+        form = QFormLayout()
+        self.preset = QComboBox()
+        self.preset.addItems(list(self.presets))
+        if current in self.presets:
+            self.preset.setCurrentText(current)
+        form.addRow("Preset", self.preset)
+        self.nominal = QDoubleSpinBox(); self.nominal.setRange(5, 200); self.nominal.setDecimals(1); self.nominal.setValue(20)
+        self.nominal.setSuffix(" mm")
+        form.addRow("Test square", self.nominal)
+        self.measured = QDoubleSpinBox(); self.measured.setRange(0, 250); self.measured.setDecimals(3)
+        self.measured.setSingleStep(0.01); self.measured.setSuffix(" mm")
+        form.addRow("Measured", self.measured)
+        self.result = QLabel("—")
+        self.result.setProperty("role", "title")
+        form.addRow("Kerf", self.result)
+        lay.addLayout(form)
+        self.add_requested = False
+        row = QHBoxLayout()
+        add = QPushButton("Add test square to layout")
+        add.clicked.connect(self._add)
+        self.save = QPushButton("Save kerf to preset")
+        self.save.setEnabled(False)
+        self.save.clicked.connect(self.accept)
+        close = QPushButton("Close")
+        close.clicked.connect(self.reject)
+        row.addWidget(add); row.addStretch(); row.addWidget(self.save); row.addWidget(close)
+        lay.addLayout(row)
+        for w in (self.preset, ):
+            w.currentTextChanged.connect(self._calc)
+        self.nominal.valueChanged.connect(self._calc)
+        self.measured.valueChanged.connect(self._calc)
+        self.measured.setValue(self.nominal.value())
+        self._calc()
+
+    def _add(self):
+        self.add_requested = True
+        self.done(2)
+
+    def kerf(self) -> float | None:
+        p = self.presets.get(self.preset.currentText())
+        if not p or self.measured.value() <= 0:
+            return None
+        k0 = p.kerf if p.kerf_mode == "part" else -p.kerf
+        return self.nominal.value() + k0 - self.measured.value()
+
+    def _calc(self):
+        k = self.kerf()
+        ok = k is not None and 0 <= k <= 2
+        self.result.setText("—" if k is None else (f"{k:.3f} mm" if ok else f"{k:.3f} mm (check the measurement)"))
+        self.save.setEnabled(ok and k > 0)

@@ -11,7 +11,7 @@ curl -s https://conda.anaconda.org/conda-forge/noarch/current_repodata.json -o /
 rm -rf "$BUILD/winpy" && python3 "$HERE/fetch_winpy.py" "$BUILD/winpy"
 # 2. Windows wheels for Qt and the SVG parser
 pip download --only-binary=:all: --platform win_amd64 --python-version 3.12 --no-deps \
-    "PySide6-Essentials==6.12.1" "PySide6-Addons==6.12.1" "shiboken6==6.12.1" svgelements -d "$BUILD/wheels"
+    "PySide6-Essentials==6.12.1" "PySide6-Addons==6.12.1" "shiboken6==6.12.1" svgelements pyclipper -d "$BUILD/wheels"
 # 3. launcher exe (icon + version info)
 (cd "$HERE" && x86_64-w64-mingw32-windres launcher.rc -O coff -o "$BUILD/launcher.res")
 x86_64-w64-mingw32-gcc -municode -mwindows -O2 -s "$HERE/launcher.c" "$BUILD/launcher.res" -o "$BUILD/Edge Burn.exe"
