@@ -145,7 +145,11 @@ class PreviewBar(QWidget):
             self.slider.blockSignals(False)
         self._label()
 
+    on_segment = None          # callback(k): the timeline segment being cut, for the G-code stream view
+
     def _label(self):
+        if self.on_segment and self.canvas.sim:
+            self.on_segment(self.canvas.sim["k"])
         self.time_lbl.setText(f"{_fmt(self.t)} / {_fmt(self.T)}  ({self.speed}×)")
         si = self.canvas.sim["si"] if self.canvas.sim else -1
         if 0 <= si < len(self.names):

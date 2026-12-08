@@ -346,7 +346,35 @@ class MainWindow(QMainWindow):
         self.console.setObjectName("console")
         self.console.setReadOnly(True)
         self.console.setMaximumBlockCount(3000)
-        self.tabs.addTab(self.console, "Console")
+        # console tab: rolling G-code stream on top, messages below
+        from .stream_view import StreamView
+        con = QWidget()
+        cl = QVBoxLayout(con)
+        cl.setContentsMargins(0, 4, 0, 0)
+        cl.setSpacing(4)
+        hdr = QHBoxLayout()
+        t = QLabel("G-CODE STREAM")
+        t.setProperty("role", "caption")
+        hdr.addWidget(t)
+        hdr.addStretch()
+        self.stream_info = QLabel("")
+        self.stream_info.setProperty("role", "sub")
+        hdr.addWidget(self.stream_info)
+        cl.addLayout(hdr)
+        self.stream = StreamView()
+        split = QSplitter(Qt.Vertical)
+        split.addWidget(self.stream)
+        split.addWidget(self.console)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setChildrenCollapsible(False)
+        cl.addWidget(split, 1)
+        self.console_idx = self.tabs.addTab(con, "Console")
+        self._stream_running = False
+        self._tab_before_preview = None
+        self._stream_timer = QTimer(self)
+        self._stream_timer.setInterval(50)
+        self._stream_timer.timeout.connect(self._stream_run_tick)
 
         # jog block (LaserGRBL style: feed slider · pad · step slider) + live overrides
         jog = QHBoxLayout()
@@ -461,6 +489,7 @@ class MainWindow(QMainWindow):
         self._set_dro((0, 0, 0), (0, 0, 0))
         R.addWidget(cw, 1)
         self.preview_bar = PreviewBar(self.canvas)
+        self.preview_bar.on_segment = self._stream_preview
         self.preview_bar.closed.connect(lambda: self.preview_btn.setChecked(False))
         R.addWidget(self.preview_bar)
         # shortcuts scoped to canvas / shape list so they never steal keys from text fields
@@ -669,6 +698,9 @@ class MainWindow(QMainWindow):
                                float(self.profile.get("rapid", 3000)), repeat=self.repeat_sb.value())
         self.canvas.preview_paths = self.job.preview
         self.canvas.set_out_of_bed(self.job.out_of_bed(float(self.profile["bed_w"]), float(self.profile["bed_h"])))
+        if not self._stream_running:
+            self.stream.load(self.job.lines, self.job.line_si, self.job.shape_colors, self.job.shape_names)
+            self.stream_info.setText(f"{len(self.job.lines)} lines")
         if self.job.notes != getattr(self, "_last_notes", []):
             for n in self.job.notes:
                 self.log(n, "err")
@@ -1193,11 +1225,17 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("Nothing to preview", 3000)
                 return
             self.preview_bar.load(self.job.timeline, self.job.shape_names, self.job.shape_colors, self.job.shape_styles)
+            self.stream.load(self.job.lines, self.job.line_si, self.job.shape_colors, self.job.shape_names)
+            self._tab_before_preview = self.tabs.currentIndex()
+            self.tabs.setCurrentIndex(self.console_idx)
             self.preview_bar.show_bar(True)
             self.preview_bar.set_playing(True)
         else:
             self.preview_bar.stop()
             self.preview_bar.show_bar(False)
+            if self._tab_before_preview is not None and not self._stream_running:
+                self.tabs.setCurrentIndex(self._tab_before_preview)
+            self._tab_before_preview = None
 
     def _space(self):
         if self.preview_btn.isChecked():
@@ -1640,6 +1678,7 @@ class MainWindow(QMainWindow):
         self.pwr_sl.setValue(100)
         self.feed_sl.setValue(100)
         self.grbl.run_job(prog)
+        self._stream_run_start(prog)
 
     def _hold(self, on):
         self.grbl.realtime(RT_HOLD if on else RT_RESUME)
@@ -1663,6 +1702,58 @@ class MainWindow(QMainWindow):
     def _on_progress(self, a, t):
         self.prog.setMaximum(max(t, 1))
         self.prog.setValue(a)
+
+    # ------------------------------------------------------------------ G-code stream view
+    def _stream_preview(self, k: int):
+        """Preview time moved: k = index of the timeline segment being cut."""
+        tl = self.job.tl_line
+        if not tl:
+            return
+        line = tl[min(max(k, 0), len(tl) - 1)]
+        self.stream.set_preview(line)
+        self.stream_info.setText(f"preview · line {line + 1} / {len(self.job.lines)}")
+
+    def _stream_load_program(self, prog, exact: bool):
+        """Show the lines actually streamed (comments stripped). exact: prog was built from self.job just now,
+        so each line's object is known exactly; otherwise (resume / crash journal) match through the
+        toolpath each line belongs to."""
+        job = self.job
+        if exact:
+            si = [s for ln, s in zip(job.lines, job.line_si) if ln.split(";")[0].strip()]
+            self.stream.load(prog.lines, si, job.shape_colors, job.shape_names)
+            return
+        by_name = {}
+        for i, nm in enumerate(job.shape_names):
+            by_name.setdefault(nm.rsplit(" [", 1)[0], i)
+        si = []
+        for pid in prog.line_path:
+            name = prog.paths[pid].shape if 0 <= pid < len(prog.paths) else ""
+            si.append(by_name.get(name, -1))
+        self.stream.load(prog.lines, si, job.shape_colors, job.shape_names)
+
+    def _stream_run_start(self, prog):
+        self._stream_load_program(prog, exact=True)
+        self._stream_prog = prog
+        self._stream_running = True
+        self.tabs.setCurrentIndex(self.console_idx)
+        self._stream_timer.start()
+
+    def _stream_run_tick(self):
+        st = self.grbl.st
+        if st.job is None and not self._stream_running:
+            self._stream_timer.stop()
+            return
+        if st.job is not None and st.job is not getattr(self, "_stream_prog", None):
+            # resumed (re-planned from the stop point) or restored from the crash journal
+            self._stream_load_program(st.job, exact=False)
+            self._stream_prog = st.job
+            self._stream_running = True
+        n = len(self.stream.lines)
+        self.stream.set_run(min(st.next_idx, n), min(st.acked, n), min(st.exec_est, n - 1))
+        self.stream_info.setText(f"run · executing ~{st.exec_est + 1} · sent {st.next_idx} / {n}")
+        if st.job is None:                          # finished or aborted: one last update, then stop
+            self._stream_running = False
+            self._stream_timer.stop()
 
     def _on_job_done(self, ok):
         self.statusBar().showMessage("Job complete" if ok else "Job stopped", 8000)

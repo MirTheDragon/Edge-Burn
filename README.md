@@ -69,6 +69,15 @@ the **cut order** before you commit material.
 
 ![Cut preview at 5x with each style in its own colour](docs/img/preview.png)
 
+### Rolling G-code stream
+The Console tab shows the G-code itself, rolling up like a terminal as the preview plays or the laser runs. The
+newest line is at the bottom, older lines scroll up and fade to grey, and each line is coloured by the style of the
+object it belongs to (travel moves dimmed). During a real run, ▶ marks the line executing, · the lines waiting in
+the controller's buffer and ✓ the ones done. It follows resumed jobs too. Scroll up to look back; double-click to
+follow again.
+
+<p><img src="docs/img/stream.png" width="420" alt="Console tab with the rolling, colour-coded G-code stream"></p>
+
 ### Smart cut order
 Auto-order sorts the job bottom-to-top and right-to-left (or one of six other modes, including shortest travel), and **always cuts a shape
 after everything inside it**. It uses the real geometry, not bounding boxes, so inner parts and holes never drop out
@@ -335,6 +344,7 @@ Everything below runs headless; no laser is needed.
 |---|---|
 | `python sim/ui_test.py sim/ui_project` | drives the whole window with mouse and keyboard: 50 checks, frame times, a video |
 | `python sim/layers_menu_test.py` | layers, grouping, ungrouping, right-click menus, styles and the colour-coded preview: 34 checks |
+| `python sim/stream_view_test.py` | the rolling G-code stream: right line and colour in the preview, a run and after a resume: 19 checks |
 | `python sim/run_failures.py` | the real streamer against a simulated GRBL over modelled USB and WiFi links, through 17 failure scenarios → [SIMULATION.md](SIMULATION.md) |
 | `python sim/e2e_wifi_test.py` | the whole app against a simulated WiFi laser that drops the connection mid-job |
 | `python sim/laser_sim.py tcp --port 8080` | a simulated laser to point Edge Burn at (`serial` also works) |
@@ -368,7 +378,7 @@ machine). It:
 | `edgeburn/doc.py`, `layers.py` | Inkscape-style layer and group tree |
 | `edgeburn/transport.py`, `grbl.py` | USB serial and WiFi transports, auto-discovery, reconnect loop, journal |
 | `edgeburn/discover.py`, `linktest.py` | Discover lasers window and Link test |
-| `edgeburn/canvas.py`, `preview.py` | canvas, bed check highlight, live cut preview |
+| `edgeburn/canvas.py`, `preview.py`, `stream_view.py` | canvas, bed check highlight, live cut preview, rolling G-code stream |
 | `edgeburn/main_window.py`, `dialogs.py`, `explorer.py`, `widgets.py`, `numpad.py`, `theme.py` | user interface |
 | `installer/` | Windows launcher (C), payload builder, NSIS script, artwork |
 | `sim/` | GRBL simulator, failure scenarios, UI and end-to-end tests |

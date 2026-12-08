@@ -40,7 +40,14 @@ pump(1.0)
 events = []
 w.grbl.event.connect(lambda k, d: events.append((round(time.monotonic(), 2), k)))
 w.grbl.log.connect(lambda t, k: print("LOG", t[:200]) if ("resume" in t or "FAULT" in t) else None)
-w.grbl.run_job(w.job.program())
+prog = w.job.program()
+w.grbl.run_job(prog)
+w._stream_run_start(prog)                 # the Console tab's rolling G-code view follows the real streamer
+seen_heads, seen_progs = [], set()
+from PySide6.QtCore import QTimer as _QT
+_watch = _QT(); _watch.setInterval(100)
+_watch.timeout.connect(lambda: (seen_heads.append(w.stream.head), seen_progs.add(id(w.stream.lines))))
+_watch.start()
 t0 = time.monotonic()
 resumed = False
 def step():
@@ -59,6 +66,9 @@ burns = ast.literal_eval(open(os.path.join(HERE, "tcp_sim_burns.log")).read())
 d = SimGrbl(); d.burns = burns
 r = evaluate(w.job, d)
 print(f"coverage {r['coverage']:.2f}%  stray {r['stray']:.2f} mm  reburn {r['reburn']:.1f} mm")
+print(f"stream view: {len(set(seen_heads))} distinct bottom lines while running, programs shown: {len(seen_progs)}, "
+      f"coloured lines now: {sum(c is not None for c in w.stream.colors)}/{len(w.stream.lines)}, "
+      f"still following: {w._stream_running}")
 w.grab().save("/home/claude/test/e2e.png")
 if w.fault_dlg: w.fault_dlg.grab().save("/home/claude/test/fault_dlg.png")
 srv.kill()

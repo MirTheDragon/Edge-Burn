@@ -29,6 +29,8 @@ class Job:
     shape_ids: list[str] = field(default_factory=list)    # parallel to shape_names
     shape_colors: list[str] = field(default_factory=list) # style colour per shape, for the preview
     shape_styles: list[str] = field(default_factory=list) # style name per shape
+    line_si: list[int] = field(default_factory=list)      # shape index per G-code line (-1 = header/footer)
+    tl_line: list[int] = field(default_factory=list)      # G-code line of each timeline segment
     notes: list[str] = field(default_factory=list)        # compile warnings (e.g. kerf collapsed a hole)
 
     def out_of_bed(self, bed_w: float, bed_h: float, tol: float = 0.01) -> dict[str, float]:
@@ -139,9 +141,12 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
     job = Job()
     L, LP = job.lines, job.line_path
 
+    cur_si = [-1]
+
     def emit(text, pid=-1):
         L.append(text)
         LP.append(pid)
+        job.line_si.append(cur_si[0])
 
     for t in ("; Edge Burn // Edge Kinetica", "G21 G90 G94", "M5", "M4 S0"):
         emit(t)
@@ -170,6 +175,7 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
             return
         t1 = T[0] + d / max(rate, 1) * 60
         job.timeline.append((burn, a[0], a[1], b[0], b[1], T[0], t1, si))
+        job.tl_line.append(len(L) - 1)          # the line just emitted for this move
         T[0] = t1
 
     for rep in range(max(1, repeat)):
@@ -189,6 +195,7 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
             if not paths:
                 continue
             si = len(job.shape_names)
+            cur_si[0] = si
             job.shape_names.append(f"{shape.name} [{p.name}]")
             job.shape_ids.append(shape.id)
             job.shape_colors.append(p.color)
@@ -233,10 +240,13 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
                     job.preview.append(("burn", pts))
                     pos = pts[-1]
     job.seconds += job.travel_mm / max(rapid, 1) * 60
+    cur_si[0] = -1
     if job.timeline:
         tl(False, pos, origin, rapid, -1)
     if air_on:
         emit("M9")
+    if job.tl_line and job.timeline and job.timeline[-1][7] == -1:
+        job.tl_line[-1] = len(L) + 1            # the return travel is the "G0 X0 Y0" emitted below
     for t in ("M5", "G0 X%s Y%s" % (_fmt(origin[0]), _fmt(origin[1])), "M2"):
         emit(t)
     return job
