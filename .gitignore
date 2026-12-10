@@ -6,3 +6,4 @@ ui_test_out/
 _to_delete/
 *.exe
 !installer/*.exe
+sim/*.log

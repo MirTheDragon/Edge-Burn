@@ -145,7 +145,7 @@ class Canvas(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setMouseTracking(True)
-        self.setStyleSheet(f"background: {theme.BG0}; border: none;")
+        theme.styled(self, lambda: f"background: {theme.BG0}; border: none;")
         self.bed_w, self.bed_h = 400.0, 400.0
         self.presets: dict[str, Preset] = {}
         self.items_by_id: dict[str, ShapeItem] = {}
@@ -246,6 +246,13 @@ class Canvas(QGraphicsView):
         self.laser = (x, y)
         self.viewport().update()
 
+    def restyle(self):
+        """Theme switched: redraw the cached background grid and everything on top."""
+        self.resetCachedContent()
+        for it in self.items_by_id.values():
+            it.update()
+        self.viewport().update()
+
     def set_out_of_bed(self, out: dict):
         if out != self.out_ids:
             self.out_ids = dict(out)
@@ -342,7 +349,7 @@ class Canvas(QGraphicsView):
 
     def _draw_sim(self, p: QPainter):
         S = self.sim
-        tp = QPen(QColor(150, 150, 170, 150), 1, Qt.DotLine)
+        tp = QPen(QColor(theme.TRAVEL), 1, Qt.DotLine)
         tp.setCosmetic(True)
         p.setPen(tp)
         p.setBrush(Qt.NoBrush)
@@ -506,8 +513,8 @@ class Canvas(QGraphicsView):
         minor = step / 5
         # bed
         bed = QRectF(0, 0, self.bed_w, self.bed_h)
-        painter.fillRect(bed, QColor("#0d0d11"))
-        for s, col in ((minor, "#121217"), (step, "#1d1d24")):
+        painter.fillRect(bed, QColor(theme.BED_FILL))
+        for s, col in ((minor, theme.GRID_MINOR), (step, theme.GRID_MAJOR)):
             if s * z < 6:
                 continue
             pen = QPen(QColor(col), 0)
@@ -520,11 +527,11 @@ class Canvas(QGraphicsView):
             while y < rect.bottom():
                 painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
                 y += s
-        pen = QPen(QColor(theme.RED_DARK), 0)
+        pen = QPen(QColor(theme.BED_EDGE), 0)
         painter.setPen(pen)
         painter.drawRect(bed)
         # axes
-        painter.setPen(QPen(QColor("#3a0a12"), 0))
+        painter.setPen(QPen(QColor(theme.AXIS), 0))
         painter.drawLine(QPointF(0, rect.top()), QPointF(0, rect.bottom()))
         painter.drawLine(QPointF(rect.left(), 0), QPointF(rect.right(), 0))
 
@@ -536,7 +543,7 @@ class Canvas(QGraphicsView):
         if allb:
             x0 = min(b[0] for b in allb); y0 = min(b[1] for b in allb)
             x1 = max(b[2] for b in allb); y1 = max(b[3] for b in allb)
-            pen = QPen(QColor("#7a7a52"), 0, Qt.DashLine)
+            pen = QPen(QColor(theme.JOBBOX), 0, Qt.DashLine)
             painter.setPen(pen)
             for x in (x0, x1):
                 painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
@@ -554,7 +561,7 @@ class Canvas(QGraphicsView):
         elif self.preview_paths:
             for kind, pl in self.preview_paths:
                 if kind == "travel" and self.show_travel:
-                    painter.setPen(QPen(QColor(90, 90, 110, 150), 0, Qt.DotLine))
+                    painter.setPen(QPen(QColor(theme.TRAVEL), 0, Qt.DotLine))
                     painter.drawLine(QPointF(*pl[0]), QPointF(*pl[1]))
 
         # alignment target
@@ -615,13 +622,13 @@ class Canvas(QGraphicsView):
         rw = 46
         painter.fillRect(QRectF(0, 0, rw, vh), QColor(theme.BG0))
         painter.fillRect(QRectF(0, vh - 22, vw, 22), QColor(theme.BG0))
-        painter.setPen(QPen(QColor(theme.RED_DARK), 1))
+        painter.setPen(QPen(QColor(theme.RULER_LINE), 1))
         painter.drawLine(rw, 0, rw, vh - 22)
         painter.drawLine(rw, vh - 22, vw, vh - 22)
         step = self._grid_step()
         tl = self.mapToScene(0, 0)
         br = self.mapToScene(vw, vh)
-        painter.setPen(QColor(theme.TEXT_DIM))
+        painter.setPen(QColor(theme.RULER_TEXT))
         x = math.floor(tl.x() / step) * step
         while x <= br.x():
             sx = self.mapFromScene(QPointF(x, 0)).x()

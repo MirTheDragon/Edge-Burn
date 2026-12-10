@@ -1,25 +1,52 @@
-"""Arasaka-style theme: near-black panels, cold greys, hard red accents, square corners."""
+"""Two themes, switchable live (the slider under RESET 100%):
 
-BG0 = "#08080a"      # deepest background (canvas)
-BG1 = "#0f0f12"      # window
-BG2 = "#16161b"      # panels / inputs
-BG3 = "#202027"      # raised / hover
-LINE = "#2c2c34"     # borders
-TEXT = "#c4c4cc"
-TEXT_DIM = "#6e6e78"
-RED = "#e3122b"
-RED_HOT = "#ff2a40"
-RED_DARK = "#6d0a14"
-WHITE = "#f2f2f5"
-WARN = "#ffb020"
-OUT = "#18d4ff"       # objects that leave the laser bed
+  night   the Arasaka look: near-black, cold greys, red accents. Almost no blue light, easy on the eyes
+          in a dark workshop and next to a laser.
+  studio  a multicolour code-editor style (Monokai-like, as in VS Code): charcoal background with pink,
+          green, orange, cyan, purple and yellow, each meaning one thing everywhere.
 
+Everything reads its colours from this module at draw time (theme.RED, theme.GRID_MAJOR …), so apply()
+switches the whole app. Widgets with their own inline stylesheet register it with styled() so they
+follow too.
+"""
+import weakref
+
+PALETTES = {
+    "night": dict(
+        BG0="#08080a", BG1="#0f0f12", BG2="#16161b", BG3="#202027", LINE="#2c2c34",
+        TEXT="#c4c4cc", TEXT_DIM="#6e6e78", WHITE="#f2f2f5",
+        RED="#e3122b", RED_HOT="#ff2a40", RED_DARK="#6d0a14",          # accent
+        WARN="#ffb020", OUT="#18d4ff",
+        OK="#e3122b", OK_DARK="#6d0a14", INFO="#e3122b", HOLD="#e3122b", NUM="#c4c4cc", STR="#c4c4cc",
+        TAB="#e3122b", CHECK="#e3122b",
+        BED_FILL="#0d0d11", GRID_MINOR="#121217", GRID_MAJOR="#1d1d24", BED_EDGE="#6d0a14", AXIS="#3a0a12",
+        JOBBOX="#7a7a52", TRAVEL="#5a5a6e", RULER_TEXT="#6e6e78", RULER_LINE="#6d0a14", DRO_BG="#0f0f12",
+        LABEL="Night", BLURB="red on black · low blue light"),
+    "studio": dict(
+        BG0="#1e1f1c", BG1="#272822", BG2="#2f302a", BG3="#3e3d32", LINE="#46473d",
+        TEXT="#f8f8f2", TEXT_DIM="#8f8b74", WHITE="#ffffff",
+        RED="#f92672", RED_HOT="#ff5c96", RED_DARK="#5b1a35",          # accent: pink
+        WARN="#fd971f", OUT="#66d9ef",
+        OK="#a6e22e", OK_DARK="#3d5212", INFO="#66d9ef", HOLD="#fd971f", NUM="#ae81ff", STR="#e6db74",
+        TAB="#66d9ef", CHECK="#a6e22e",
+        BED_FILL="#23241f", GRID_MINOR="#2a2b25", GRID_MAJOR="#37382f", BED_EDGE="#66d9ef", AXIS="#a6e22e",
+        JOBBOX="#e6db74", TRAVEL="#75715e", RULER_TEXT="#ae81ff", RULER_LINE="#46473d", DRO_BG="#272822",
+        LABEL="Studio", BLURB="multicolour · code-editor style"),
+}
+
+NAME = "night"
 RADIUS = 4        # corner rounding everywhere (px)
-
 FONT_UI = '"Bahnschrift", "Segoe UI", "DejaVu Sans", sans-serif'
 FONT_MONO = '"Consolas", "Cascadia Mono", "DejaVu Sans Mono", monospace'
+_styled = []      # (weakref to widget, fn -> stylesheet)
 
-QSS = f"""
+
+def build_qss(p: dict) -> str:
+    BG0, BG1, BG2, BG3, LINE = p["BG0"], p["BG1"], p["BG2"], p["BG3"], p["LINE"]
+    TEXT, TEXT_DIM, WHITE = p["TEXT"], p["TEXT_DIM"], p["WHITE"]
+    RED, RED_HOT, RED_DARK = p["RED"], p["RED_HOT"], p["RED_DARK"]
+    OK, OK_DARK, INFO, HOLD, NUM, TAB, CHECK = p["OK"], p["OK_DARK"], p["INFO"], p["HOLD"], p["NUM"], p["TAB"], p["CHECK"]
+    return f"""
 * {{
     font-family: {FONT_UI};
     font-size: 10pt;
@@ -139,4 +166,48 @@ QSlider::groove:vertical, QSlider::groove:horizontal {{ border-radius: 2px; }}
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{ border-radius: 3px; }}
 QComboBox QAbstractItemView {{ border-radius: {RADIUS}px; }}
 QFrame#jogframe {{ border-radius: {RADIUS}px; }}
+
+QTabBar::tab:selected {{ border-top: 2px solid {TAB}; }}
+QCheckBox::indicator:checked {{ background: {CHECK}; border: 1px solid {CHECK}; }}
+QSpinBox, QDoubleSpinBox {{ color: {NUM}; }}
+QPushButton[kind="run"] {{ background: {OK_DARK}; border: 1px solid {OK}; color: {WHITE}; }}
+QPushButton[kind="run"]:hover {{ background: {OK}; color: {BG0}; }}
+QPushButton[kind="stop"] {{ border: 1px solid {RED}; color: {RED_HOT}; }}
+QPushButton[kind="stop"]:hover {{ background: {RED}; color: {WHITE}; }}
+QPushButton[kind="hold"] {{ border: 1px solid {HOLD}; }}
+QPushButton[kind="hold"]:checked {{ background: {HOLD}; color: {BG0}; }}
+QPushButton[kind="connect"] {{ border: 1px solid {INFO}; color: {INFO}; }}
+QPushButton[kind="connect"]:hover {{ background: {INFO}; color: {BG0}; }}
+QPushButton[kind="info"]:hover {{ border: 1px solid {INFO}; color: {INFO}; }}
 """
+
+
+def apply(name: str) -> str:
+    """Switch the module's colours to a palette and return the new application stylesheet."""
+    global NAME, QSS
+    if name not in PALETTES:
+        name = "night"
+    NAME = name
+    globals().update({k: v for k, v in PALETTES[name].items() if k.isupper()})
+    QSS = build_qss(PALETTES[name])
+    for ref, fn in list(_styled):
+        w = ref()
+        if w is None:
+            _styled.remove((ref, fn))
+            continue
+        try:
+            w.setStyleSheet(fn())
+        except RuntimeError:            # Qt object already deleted
+            _styled.remove((ref, fn))
+    return QSS
+
+
+def styled(widget, fn):
+    """Give a widget an inline stylesheet that follows theme switches. fn() builds it from theme.*"""
+    _styled.append((weakref.ref(widget), fn))
+    widget.setStyleSheet(fn())
+    return widget
+
+
+QSS = ""
+apply("night")

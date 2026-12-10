@@ -18,9 +18,21 @@ def _log_crash(text):
         pass
 
 
+_GRBL = None      # set once the window exists, so a crash can still switch the laser off
+
+
 def _excepthook(t, v, tb):
     # a desktop app has no console: unhandled errors go to ~/.edge_burn/crash.log
     _log_crash("".join(traceback.format_exception(t, v, tb)))
+    # an unhandled error during a job: switch the laser off before anything else can go wrong
+    try:
+        g = _GRBL
+        if g is not None and g._laser_may_be_on() and g.transport is not None:
+            g.stall.emergency_off(g.transport.raw_handle())
+            g.st.job_state = "fault"
+            _log_crash("laser switched off after the error above (feed hold, reset, M5)\n")
+    except Exception:
+        pass
     sys.__excepthook__(t, v, tb)
 
 
@@ -89,11 +101,17 @@ def main():
     splash.show()
     app.processEvents()
     t0 = time.monotonic()
-    from edgeburn.theme import QSS
+    from edgeburn import theme
+    from edgeburn.model import load_app
     from edgeburn.main_window import MainWindow
     app.setStyle("Fusion")
-    app.setStyleSheet(QSS)
+    app.setStyleSheet(theme.apply(load_app().get("theme", "night")))
     w = MainWindow()
+    global _GRBL
+    _GRBL = w.grbl
+    # Windows shutdown / logoff and any other way out: laser off first
+    app.commitDataRequest.connect(lambda *_: w.grbl.shutdown())
+    app.aboutToQuit.connect(w.grbl.shutdown)
     if len(sys.argv) > 1 and sys.argv[1].lower().endswith((".svg", ".eburn", ".ecut")):
         target = sys.argv[1]
         QTimer.singleShot(0, lambda: w.open_from_explorer(target))
@@ -113,6 +131,7 @@ def selftest() -> int:
         import PySide6
         from PySide6 import QtCore, QtGui, QtWidgets, QtNetwork, QtSerialPort  # noqa: F401
         import svgelements  # noqa: F401
+        import edgeburn.laser_safety, edgeburn.watchdog_proc, edgeburn.arm_dialog  # noqa: F401,E401
         import pyclipper  # noqa: F401
         sys.path.insert(0, HERE)
         import edgeburn.main_window, edgeburn.protocol, edgeburn.transport, edgeburn.discover  # noqa: F401,E401

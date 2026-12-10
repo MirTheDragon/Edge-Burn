@@ -51,11 +51,16 @@ class StreamView(QWidget):
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._flush)
         self._timer.start()
+        self.restyle()
+
+    def restyle(self):
+        """Colours from the current theme (called again when the theme switches)."""
         self.bg = QColor(theme.BG0)
         self.dim = QColor(theme.TEXT_DIM)
         self.text = QColor(theme.TEXT)
-        self.travel = QColor(120, 120, 134)
-        self.setup = QColor(110, 170, 190)
+        self.travel = QColor(theme.TRAVEL)
+        self.setup = QColor(theme.INFO) if theme.NAME == "studio" else QColor(110, 170, 190)
+        self.update()
 
     # ------------------------------------------------------------------ data
     def load(self, lines, line_si, shape_colors, shape_names):

@@ -9,7 +9,7 @@ from PySide6.QtGui import QAction, QShortcut, QKeySequence, QColor, QTextCharFor
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QComboBox,
                                QPushButton, QLabel, QLineEdit, QProgressBar, QSpinBox, QPlainTextEdit,
                                QTabWidget, QTreeWidget, QTreeWidgetItem, QSlider, QFileDialog, QMessageBox,
-                               QAbstractItemView, QSplitter, QListWidget, QListWidgetItem, QFrame, QMenu)
+                               QAbstractItemView, QSplitter, QListWidget, QListWidgetItem, QFrame, QMenu, QDialog)
 
 from . import theme
 from .canvas import Canvas
@@ -61,6 +61,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"Edge Burn v{VERSION}")
         self.resize(1440, 900)
         self.cfg = load_app()
+        if self.cfg.get("theme", "night") != theme.NAME:          # saved theme, before any widget exists
+            from PySide6.QtWidgets import QApplication as _QA
+            if _QA.instance() is not None:
+                _QA.instance().setStyleSheet(theme.apply(self.cfg.get("theme", "night")))
         self.profile = active_profile(self.cfg)
         self.presets: list[Preset] = profile_presets(self.profile)
         self.shapes: list[Shape] = []
@@ -224,10 +228,12 @@ class MainWindow(QMainWindow):
         self.dev_cb.setToolTip("Scan finds USB and WiFi (telnet :23) controllers")
         g.addWidget(self.dev_cb, 0, 1, 1, 3)
         rp = QPushButton("Scan")
+        rp.setProperty("kind", "info")
         rp.setToolTip("Search USB ports and the local network for the laser")
         rp.clicked.connect(lambda: self.grbl.scan(autoconnect=False))
         g.addWidget(rp, 0, 4)
         self.conn_btn = QPushButton("Connect")
+        self.conn_btn.setProperty("kind", "connect")
         self.conn_btn.setProperty("accent", True)
         self.conn_btn.clicked.connect(self._toggle_connect)
         g.addWidget(self.conn_btn, 0, 5)
@@ -239,7 +245,7 @@ class MainWindow(QMainWindow):
         pe.clicked.connect(self.edit_profiles)
         g.addWidget(pe, 3, 5)
         self.link_lbl = QLabel("● OFFLINE")
-        self.link_lbl.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 8pt; letter-spacing: 1px;")
+        theme.styled(self.link_lbl, lambda: f"color: {theme.TEXT_DIM}; font-size: 8pt; letter-spacing: 1px;")
         g.addWidget(self.link_lbl, 4, 1, 1, 5)
 
         g.addWidget(self._cap("FILE"), 1, 0)
@@ -263,6 +269,7 @@ class MainWindow(QMainWindow):
         self.repeat_sb.valueChanged.connect(lambda _: self._recompile())
         g.addWidget(self.repeat_sb, 2, 4)
         self.run_btn = QPushButton("▶ Run")
+        self.run_btn.setProperty("kind", "run")
         self.run_btn.setProperty("accent", True)
         self.run_btn.clicked.connect(self.run_job)
         g.addWidget(self.run_btn, 2, 5)
@@ -432,24 +439,31 @@ class MainWindow(QMainWindow):
 
         ov = QVBoxLayout()
         ov.setSpacing(2)
-        self.pwr_lbl = self._cap("LIVE POWER  100%")
+        self.pwr_lbl = self._cap("POWER OVERRIDE  100%")
         self.pwr_sl = QSlider(Qt.Horizontal)
         self.pwr_sl.setRange(10, 200)
         self.pwr_sl.setValue(100)
-        self.pwr_sl.setToolTip("Real-time laser power override (GRBL 10–200%), applies mid-job")
-        self.feed_lbl = self._cap("LIVE SPEED  100%")
+        self.pwr_sl.setToolTip("Scales the running job's laser power (GRBL override, 10–200%).\n"
+                               "It never switches the laser on: only an armed job or command can do that.")
+        self.feed_lbl = self._cap("SPEED OVERRIDE  100%")
         self.feed_sl = QSlider(Qt.Horizontal)
         self.feed_sl.setRange(10, 200)
         self.feed_sl.setValue(100)
         self.feed_sl.setToolTip("Real-time feed override (GRBL 10–200%)")
         self._ov_timer = QTimer(self, singleShot=True, interval=120)
         self._ov_timer.timeout.connect(self._push_overrides)
-        self.pwr_sl.valueChanged.connect(lambda v: (self.pwr_lbl.setText(f"LIVE POWER  {v}%"), self._ov_timer.start()))
-        self.feed_sl.valueChanged.connect(lambda v: (self.feed_lbl.setText(f"LIVE SPEED  {v}%"), self._ov_timer.start()))
+        self.pwr_sl.valueChanged.connect(lambda v: (self.pwr_lbl.setText(f"POWER OVERRIDE  {v}%"), self._ov_timer.start()))
+        self.feed_sl.valueChanged.connect(lambda v: (self.feed_lbl.setText(f"SPEED OVERRIDE  {v}%"), self._ov_timer.start()))
         rst = QPushButton("Reset 100%")
         rst.clicked.connect(lambda: (self.pwr_sl.setValue(100), self.feed_sl.setValue(100)))
+        from .widgets import ThemeSwitch
+        self.theme_sw = ThemeSwitch(theme.NAME)
+        self.theme_sw.changed.connect(self.set_theme)
         for w in (self.pwr_lbl, self.pwr_sl, self.feed_lbl, self.feed_sl, rst):
             ov.addWidget(w)
+        ov.addSpacing(6)
+        ov.addWidget(self._cap("THEME"))
+        ov.addWidget(self.theme_sw)
         ov.addStretch()
         jog.addSpacing(10)
         jog.addLayout(ov, 1)
@@ -482,7 +496,7 @@ class MainWindow(QMainWindow):
         cwl.addWidget(self.canvas)
         # DRO overlay
         self.dro = QLabel(self.canvas)
-        self.dro.setStyleSheet(f"background: rgba(15,15,18,220); border: 1px solid {theme.RED_DARK};"
+        theme.styled(self.dro, lambda: f"background: {theme.DRO_BG}; border: 1px solid {theme.RED_DARK};"
                                f"border-radius: {theme.RADIUS + 1}px;"
                                f"font-family: Consolas, monospace; font-size: 10pt; padding: 6px 10px;")
         self.dro.setTextFormat(Qt.RichText)
@@ -535,6 +549,8 @@ class MainWindow(QMainWindow):
         self.run2 = QPushButton("▶ RUN")
         self.pause_btn = QPushButton("❚❚ HOLD")
         self.stop_btn = QPushButton("■ STOP")
+        for b, k in ((self.run2, "run"), (self.pause_btn, "hold"), (self.stop_btn, "stop"), (self.preview_btn, "info")):
+            b.setProperty("kind", k)
         for b in (self.run2, self.pause_btn, self.stop_btn):
             b.setProperty("tool", True)
             tb.addWidget(b)
@@ -546,7 +562,7 @@ class MainWindow(QMainWindow):
         self.stop_btn.clicked.connect(self.stop_job)
         tbw = QWidget()
         tbw.setLayout(tb)
-        tbw.setStyleSheet(f"background: {theme.BG1}; border-top: 1px solid {theme.RED_DARK};")
+        theme.styled(tbw, lambda: f"background: {theme.BG1}; border-top: 1px solid {theme.RED_DARK};")
         R.addWidget(tbw)
         h.addWidget(right, 1)
         # right: layers
@@ -1286,12 +1302,26 @@ class MainWindow(QMainWindow):
         self.align_dlg.raise_()
 
     def export_gcode(self):
+        """Save the compiled job as G-code (.nc by default), exactly what Run would stream."""
         self._recompile()
-        fn, _ = QFileDialog.getSaveFileName(self, "Export G-code", self.cfg.get("last_dir", ""),
-                                            "G-code (*.nc *.gcode)")
-        if fn:
-            Path(fn).write_text("\n".join(self.job.lines) + "\n")
-            self.log(f"Exported {fn}", "info")
+        if not self.job.paths:
+            QMessageBox.information(self, "Export G-code", "Nothing to burn — load an SVG and assign presets.")
+            return
+        if not self._bed_check("export"):
+            return
+        if self.current_file:
+            start = str(Path(self.current_file).with_suffix(".nc"))
+        else:
+            start = os.path.join(self.cfg.get("last_dir", ""), "job.nc")
+        fn, flt = QFileDialog.getSaveFileName(self, "Export G-code", start,
+                                              "G-code for GRBL (*.nc);;G-code (*.gcode);;G-code (*.gc *.ngc *.tap)")
+        if not fn:
+            return
+        if not Path(fn).suffix:
+            fn += ".gcode" if flt.startswith("G-code (*.gcode)") else ".nc"
+        Path(fn).write_text("\n".join(self.job.lines) + "\n", newline="\r\n")
+        self.log(f"Exported {len(self.job.lines)} lines, {self.sb_time.text()} → {fn}", "info")
+        self.statusBar().showMessage(f"Exported {os.path.basename(fn)}", 6000)
 
     # =================================================================== presets / settings
     def edit_presets(self):
@@ -1406,6 +1436,9 @@ class MainWindow(QMainWindow):
         self.grbl.progress.connect(self._on_progress)
         self.grbl.job_done.connect(self._on_job_done)
         self.grbl.settings_read.connect(self._on_settings)
+        self.laser_mode = None                         # GRBL $32, once read
+        self.grbl.request_arm = self._request_arm
+        self.grbl.event.connect(self._safety_event)
         self.grbl.fault.connect(self._on_fault)
         self.grbl.scan_state.connect(self._on_scan_state)
         self.grbl.found.connect(self._on_found)
@@ -1456,6 +1489,8 @@ class MainWindow(QMainWindow):
 
     def _on_settings(self, d):
         try:
+            if 32 in d:
+                self.laser_mode = int(float(d[32])) == 1
             prof = self.profile
             if 30 in d and float(d[30]) > 0 and int(float(d[30])) != int(prof["s_max"]):
                 prof["s_max"] = int(float(d[30]))
@@ -1669,19 +1704,23 @@ class MainWindow(QMainWindow):
             warn += f"\n⚠ {len(self.canvas.out_ids)} object(s) go outside the bed (you chose Continue)."
         bf = "" if self.grbl.st.status.get("bf") else \
             "\n⚠ Controller isn't reporting buffer state yet — resume tracking will be more conservative."
-        if QMessageBox.question(self, "Start job",
-                                f"Machine: {self.profile['name']}  ·  link: {self.link_lbl.text()[2:]}\n\n{summary}"
-                                f"\n\n{self.sb_time.text()}  ·  repeat ×{self.repeat_sb.value()}{warn}{bf}"
-                                f"\n\nCheck focus, air assist and that the lid is closed.") != QMessageBox.Yes:
-            return
-        self.pause_btn.setChecked(False)
+        name = os.path.basename(self.current_file) if self.current_file else "(unsaved layout)"
+        detail = (f"{name}\nMachine: {self.profile['name']}  ·  link: {self.link_lbl.text()[2:]}\n{summary}"
+                  f"\n{self.sb_time.text()}  ·  repeat ×{self.repeat_sb.value()}{warn}{bf}"
+                  f"\nCheck focus and air assist.")
         self.pwr_sl.setValue(100)
         self.feed_sl.setValue(100)
-        self.grbl.run_job(prog)
+        if not self.grbl.run_job(prog, detail):          # asks for arming (goggles dialog) first
+            return
+        self.pause_btn.setChecked(False)
         self._stream_run_start(prog)
 
     def _hold(self, on):
-        self.grbl.realtime(RT_HOLD if on else RT_RESUME)
+        if not self.grbl.realtime(RT_HOLD if on else RT_RESUME):
+            self.pause_btn.blockSignals(True)            # continuing was not confirmed: stay held
+            self.pause_btn.setChecked(True)
+            self.pause_btn.blockSignals(False)
+            return
         self.pause_btn.setText("▶ RESUME" if on else "❚❚ HOLD")
 
     def stop_job(self):
@@ -1772,6 +1811,42 @@ class MainWindow(QMainWindow):
         self.console.setTextCursor(cur)
         self.console.ensureCursorVisible()
 
+    # ------------------------------------------------------------------ theme
+    def set_theme(self, name: str):
+        """Switch Night ⇄ Studio live: stylesheet, canvas, stream view, cards — everything."""
+        from PySide6.QtWidgets import QApplication
+        qss = theme.apply(name)
+        QApplication.instance().setStyleSheet(qss)
+        self.canvas.restyle()
+        self.stream.restyle()
+        self.theme_sw.set_name(name, emit=False)
+        for w in QApplication.instance().allWidgets():
+            w.update()
+        self._refresh_link_label() if hasattr(self, "_refresh_link_label") else None
+        if self.cfg.get("theme") != name:
+            self.cfg["theme"] = name
+            save_app(self.cfg)
+        self.log(f"theme: {theme.PALETTES[name]['LABEL']}", "info")
+
+    # ------------------------------------------------------------------ laser safety UI
+    def _request_arm(self, kind: str, detail: str) -> bool:
+        """The goggles dialog. The only way to arm the laser."""
+        from .arm_dialog import ArmDialog
+        if kind == "manual":
+            detail = f"Console command:  {detail}"
+        d = ArmDialog(kind, detail, self.laser_mode, self)
+        return d.exec() == QDialog.Accepted
+
+    def _safety_event(self, kind, d):
+        if kind == "watchdog":
+            self.pause_btn.setChecked(False)
+            QMessageBox.critical(self, "Watchdog stopped the laser",
+                                 f"{d['why']}.\n\nThe watchdog sent feed hold, reset and laser off directly to "
+                                 "the controller. The job is interrupted, not lost: check the plate, then "
+                                 "resume from the fault panel.")
+        elif kind == "laser_forced_off":
+            self.statusBar().showMessage("Laser was on with no job running — switched off", 8000)
+
     def closeEvent(self, e):
         if self.grbl.job_running:
             if QMessageBox.question(self, "Exit", "A job is running. Stop it and exit?") != QMessageBox.Yes:
@@ -1786,5 +1861,9 @@ class MainWindow(QMainWindow):
         self.cfg["jog_feed"] = self.jog_feed.value()
         self.cfg["jog_step"] = self.steps[self.jog_step.value()]
         save_app(self.cfg)
+        self.grbl.shutdown()                             # laser off, watchdog process stands down
         self.grbl.disconnect()
+        from PySide6.QtWidgets import QApplication
+        for f in (self.numpad, self._decimal_fix):       # app-wide filters must not outlive the window
+            QApplication.instance().removeEventFilter(f)
         super().closeEvent(e)

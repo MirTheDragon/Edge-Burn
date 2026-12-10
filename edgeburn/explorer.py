@@ -224,7 +224,7 @@ class FileExplorer(QWidget):
         self.dirs.setFixedHeight(34)
         self.dirs.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.dirs.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.dirs.setStyleSheet(f"QListWidget {{ background: {theme.BG1}; border: none; }}"
+        theme.styled(self.dirs, lambda: f"QListWidget {{ background: {theme.BG1}; border: none; }}"
                                 f"QListWidget::item {{ background: {theme.BG2}; border: 1px solid {theme.LINE}; "
                                 f"padding: 3px 8px; color: {theme.TEXT}; border-radius: {theme.RADIUS}px; }}"
                                 f"QListWidget::item:hover {{ border: 1px solid {theme.RED}; }}")
@@ -242,7 +242,7 @@ class FileExplorer(QWidget):
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.list.verticalScrollBar().setSingleStep(18)
         self.list.setItemDelegate(CardDelegate(self))
-        self.list.setStyleSheet(f"QListWidget {{ background: {theme.BG0}; border: 1px solid {theme.LINE}; }}")
+        theme.styled(self.list, lambda: f"QListWidget {{ background: {theme.BG0}; border: 1px solid {theme.LINE}; }}")
         self.list.itemClicked.connect(self._clicked)
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._menu)
@@ -298,7 +298,7 @@ class FileExplorer(QWidget):
         head.setProperty("mini", True)
         head.setCheckable(True)
         head.setChecked(True)
-        head.setStyleSheet(f"QPushButton {{ text-align: left; color: {theme.RED}; border: none; "
+        theme.styled(head, lambda: f"QPushButton {{ text-align: left; color: {theme.RED}; border: none; "
                            f"background: transparent; letter-spacing: 2px; }}"
                            f"QPushButton:hover {{ color: {theme.RED_HOT}; }}")
         self.quick = QTreeWidget()
@@ -313,7 +313,7 @@ class FileExplorer(QWidget):
         self.quick.setContextMenuPolicy(Qt.CustomContextMenu)
         self.quick.customContextMenuRequested.connect(self._quick_menu)
         self.quick.itemClicked.connect(self._quick_clicked)
-        self.quick.setStyleSheet(f"QTreeWidget {{ background: {theme.BG1}; border: 1px solid {theme.LINE}; }}"
+        theme.styled(self.quick, lambda: f"QTreeWidget {{ background: {theme.BG1}; border: 1px solid {theme.LINE}; }}"
                                  f"QTreeWidget::item {{ padding: 1px 2px; }}"
                                  f"QTreeWidget::item:hover {{ background: {theme.BG3}; }}")
         self.q_pin = QTreeWidgetItem(["★  PINNED", ""])

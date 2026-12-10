@@ -39,6 +39,9 @@ class SimGrbl:
         self.phys = [0.0, 0.0]           # where the head really is
         self.belief = [0.0, 0.0]         # what GRBL thinks (MPos)
         self.burns: list[tuple] = []
+        self.events: list[tuple] = []    # (t, kind): hold, resume, reset, M3/M4/M5 — for safety tests
+        self.last_burn_t = None          # sim time the laser last burned
+        self.t_now = 0.0
         self.powered = True
         self.frozen = False
         self._boot()
@@ -77,6 +80,7 @@ class SimGrbl:
 
     # ---------------------------------------------------------------- input
     def receive(self, data: bytes, t: float):
+        self.t_now = t
         if not self.powered or self.frozen or (self.boot_until and t < self.boot_until):
             return
         for b in data:
@@ -84,6 +88,7 @@ class SimGrbl:
             if c == b"?":
                 self.want_status = True
             elif c == b"!":
+                self.events.append((t, "hold"))
                 if self.cur or self.planner:
                     if not self.hold:
                         self.hold, self.hold_t, self.state = True, t, "Hold:1"
@@ -92,6 +97,7 @@ class SimGrbl:
                     self.hold = False
                     self.state = "Run" if (self.cur or self.planner) else "Idle"
             elif c == b"\x18":
+                self.events.append((t, "reset"))
                 self.soft_reset()
             elif b == 0x85:                            # jog cancel: stop and drop queued jog motions
                 if self.cur and self.cur.get("jog"):
@@ -165,6 +171,8 @@ class SimGrbl:
                     g10 = True
             elif w == "M":
                 if v in (3, 4, 5):
+                    if self.modal["spindle"] != int(v):
+                        self.events.append((self.t_now, f"M{int(v)}"))
                     self.modal["spindle"] = int(v)
                 elif v == 2:
                     self.modal.update(spindle=5, motion=0)
@@ -196,6 +204,7 @@ class SimGrbl:
         return list(self.belief)
 
     def step(self, t: float, dt: float):
+        self.t_now = t
         if not self.powered or self.frozen:
             return
         if self.boot_until:
@@ -320,6 +329,7 @@ class SimGrbl:
                     p1 = self._lerp(b, b["done"])
                     off = (self.phys[0] - self.belief[0], self.phys[1] - self.belief[1])
                     self.burns.append((p0[0] + off[0], p0[1] + off[1], p1[0] + off[0], p1[1] + off[1]))
+                    self.last_burn_t = self.t_now
                 pn = self._lerp(b, b["done"])
                 dx, dy = pn[0] - self.belief[0], pn[1] - self.belief[1]
                 self.belief = pn
@@ -341,8 +351,9 @@ class SimGrbl:
             pa = self.PLANNER - len(self.planner) - (1 if self.cur else 0)
             ra = self.RX - len(self.rx)
             feed = self.cur["feed"] if self.cur and self.state == "Run" else 0
+            acc = {3: "|A:S", 4: "|A:C"}.get(self.modal["spindle"], "") if self.modal["S"] > 0 else ""
             self.out((f"<{self.state}|MPos:{self.belief[0]:.3f},{self.belief[1]:.3f},0.000|Bf:{pa},{ra}"
-                      f"|FS:{feed:.0f},{self.modal['S']:.0f}|WCO:{self.wco[0]:.3f},{self.wco[1]:.3f},0.000>\r\n"
+                      f"|FS:{feed:.0f},{self.modal['S']:.0f}|WCO:{self.wco[0]:.3f},{self.wco[1]:.3f},0.000{acc}>\r\n"
                       ).encode())
 
     @staticmethod

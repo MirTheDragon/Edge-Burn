@@ -181,4 +181,17 @@ settle(0.4)
 panel = w.layers
 tl = panel.mapTo(w, QPoint(0, 0))
 save(w.grab().copy(tl.x(), tl.y(), panel.width(), min(panel.height(), 560)), "layers.png")
+# ---- Studio theme + the theme switch's hover preview
+from edgeburn import theme                                       # noqa: E402
+w.canvas.scene().clearSelection()
+w.theme_sw.set_name("studio")
+settle(0.8)
+save(w.grab(), "studio.png")
+w.theme_sw.preview.active = "studio"
+w.theme_sw.preview.show()
+settle(0.2)
+save(w.theme_sw.preview.grab(), "theme_switch.png")
+w.theme_sw.preview.hide()
+w.theme_sw.set_name("night")
+settle(0.4)
 print("done")

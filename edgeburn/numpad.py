@@ -61,6 +61,12 @@ class NumpadJog(QObject):
 
     # ---------------------------------------------------------------- event filter
     def eventFilter(self, obj, ev):
+        try:
+            return self._filter(obj, ev)
+        except RuntimeError:                     # window already destroyed: never block input
+            return False
+
+    def _filter(self, obj, ev):
         t = ev.type()
         if t not in (QEvent.KeyPress, QEvent.KeyRelease, QEvent.ShortcutOverride):
             return False

@@ -28,6 +28,8 @@ burns**, and around **not losing a plate** when something goes wrong mid-cut:
   head leave the bed.
 - **Cut parts to size:** kerf compensation puts the beam on the right side of the line, so parts and holes come
   out at their drawn size. Overcut makes sure every loop closes.
+- **Arm before it burns:** the laser can only switch on after you confirm that the machine is closed and
+  goggles are on, by sliding the goggles onto a face. Watchdogs stop the laser if the software freezes or crashes.
 - **Stream safely:** a cable dropout or WiFi glitch is detected, the job stops cleanly, and it **resumes from the
   exact point it stopped**, with the laser off on the way there.
 - **Find the laser automatically:** over USB or WiFi, including a network-wide "Discover lasers" scan and one-click
@@ -38,7 +40,8 @@ It's a native Windows program (its own window, no browser) and comes as a single
 ---
 
 ## Contents
-- [Features](#features)
+- [Features](#features): [laser safety](#laser-safety-arm-before-burn-watchdogs-if-anything-fails) ·
+  [themes](#two-themes-night-and-studio)
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Connecting your laser](#connecting-your-laser)
@@ -51,7 +54,28 @@ It's a native Windows program (its own window, no browser) and comes as a single
 
 ## Features
 
-### Layers, groups and right-click editing
+### Laser safety: arm before burn, watchdogs if anything fails
+Nothing that can switch the laser on is sent until you arm it, and arming means ticking that the machine
+is closed and everyone has goggles on, then **dragging the goggles onto the face**. There is no default
+button: Enter, Return and Space do nothing, and Esc cancels with the laser off. It asks before every job, every
+resume, every *continue* after HOLD, and every console command that could fire (M3/M4). Arming ends when the
+plate is finished (the laser is explicitly switched off), stopped, interrupted or disconnected, and on HOLD.
+
+<p><img src="docs/img/arm_dialog.png" width="460" alt="Laser safety dialog: two checks and the goggles slider"></p>
+
+If the software fails mid-job, watchdogs stop the laser:
+
+| Failure | What stops the laser | Laser dark after (simulated) |
+|---|---|---|
+| Edge Burn freezes | a watchdog thread writes feed hold, reset and M5 straight to the connection | ~2 s |
+| Edge Burn crashes or is killed | a separate watchdog process connects and sends the same | ~0.3 s |
+| Unhandled error, app exit, Windows shutdown | laser-off on the way out | immediately |
+| Laser reported on with no job running | idle monitor sends M5 | < 2 s |
+| PC dies outright (power, blue screen) | the machine itself: GRBL laser mode with M4 goes dark when the head stops, and the controller is never more than ~3 s ahead | ~3 s |
+
+The power and speed sliders are overrides for a running job (10–200 %); they never switch the laser on.
+
+
 Layers and groups from Inkscape SVGs show up as a tree, hidden and locked layers included. Drag objects between layers
 and groups, rename them, and show, hide or lock anything. Select several objects (Ctrl-click or drag a box) and
 right-click for **Style**, **Group / Ungroup**, **Move to layer**, **Join**, **Cut order**, **Hide**, **Lock** and
@@ -127,11 +151,18 @@ and lists only laser controllers and boards that could be one, with ping times. 
 ESP32 board (Atomstack, MKS DLC32, ESP3D, FluidNC) on your WiFi in one step. **Link test** measures whether the
 link is fast enough before you trust it with a long job.
 
+### Two themes: Night and Studio
+The switch under RESET 100% toggles **Night** (red on black, almost no blue light, easy on the eyes in a dark
+workshop) and **Studio** (a multicolour code-editor style: run in green, stop in pink, hold in orange,
+connect in cyan, numbers in purple, the job box in yellow). Hover over it to see both. Your choice is remembered.
+
+![Edge Burn in the Studio theme](docs/img/studio.png)
+
 ### And the rest
 - **Project explorer:** every SVG in a folder (local or network drive) as a card with a preview. Pinned and
   recent folders work like Windows Quick Access. **Save as next** turns `cut3` into `cut4`.
 - **Machine profiles:** bed size, max power value, rapid rate and its own cut presets per laser.
-- **Live power and speed overrides** during a job (10–200 %).
+- **Power and speed overrides** during a job (10–200 %).
 - **Numpad jog:** Ctrl+5 turns the numpad into a jog pad. Tap for a step, hold to move.
 - **Align on a cut corner:** re-reference the position exactly from something already cut, without relying on homing
   switches.
@@ -344,6 +375,9 @@ Everything below runs headless; no laser is needed.
 |---|---|
 | `python sim/ui_test.py sim/ui_project` | drives the whole window with mouse and keyboard: 50 checks, frame times, a video |
 | `python sim/layers_menu_test.py` | layers, grouping, ungrouping, right-click menus, styles and the colour-coded preview: 34 checks |
+| `python sim/laser_safety_test.py` | arming gate, job-end laser off, idle monitor, and the freeze / crash watchdogs against the laser simulator over WiFi and USB: 32 checks |
+| `python sim/arm_dialog_test.py` | the goggles dialog can only be confirmed by a mouse drag: 13 checks |
+| `python sim/theme_test.py` | Night ⇄ Studio switch, live and remembered: 10 checks |
 | `python sim/stream_view_test.py` | the rolling G-code stream: right line and colour in the preview, a run and after a resume: 19 checks |
 | `python sim/run_failures.py` | the real streamer against a simulated GRBL over modelled USB and WiFi links, through 17 failure scenarios → [SIMULATION.md](SIMULATION.md) |
 | `python sim/e2e_wifi_test.py` | the whole app against a simulated WiFi laser that drops the connection mid-job |
@@ -371,6 +405,7 @@ machine). It:
 | Path | Role |
 |---|---|
 | `edgeburn/protocol.py` | streaming core, failsafes and resume (no Qt; shared with the simulator) |
+| `edgeburn/laser_safety.py`, `watchdog_proc.py`, `arm_dialog.py` | laser-on gate, watchdog thread and process, goggles dialog |
 | `edgeburn/gcode.py` | compiler: toolpaths, per-line map for resume, bed check, extents |
 | `edgeburn/kerf.py` | kerf compensation (Clipper offsets) and overcut |
 | `edgeburn/model.py` | shapes, presets, machine profiles, repair, auto-order modes |

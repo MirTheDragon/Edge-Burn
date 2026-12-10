@@ -41,7 +41,9 @@ events = []
 w.grbl.event.connect(lambda k, d: events.append((round(time.monotonic(), 2), k)))
 w.grbl.log.connect(lambda t, k: print("LOG", t[:200]) if ("resume" in t or "FAULT" in t) else None)
 prog = w.job.program()
-w.grbl.run_job(prog)
+arm_requests = []                         # the test plays the operator sliding the goggles on
+w.grbl.request_arm = lambda kind, detail: (arm_requests.append(kind), True)[1]
+assert w.grbl.run_job(prog), "job refused"
 w._stream_run_start(prog)                 # the Console tab's rolling G-code view follows the real streamer
 seen_heads, seen_progs = [], set()
 from PySide6.QtCore import QTimer as _QT
@@ -69,6 +71,7 @@ print(f"coverage {r['coverage']:.2f}%  stray {r['stray']:.2f} mm  reburn {r['reb
 print(f"stream view: {len(set(seen_heads))} distinct bottom lines while running, programs shown: {len(seen_progs)}, "
       f"coloured lines now: {sum(c is not None for c in w.stream.colors)}/{len(w.stream.lines)}, "
       f"still following: {w._stream_running}")
+print(f"laser arming asked for: {arm_requests} · armed now: {w.grbl.armed} · watchdog process alive: {w.grbl.wdp.alive()}")
 w.grab().save("/home/claude/test/e2e.png")
 if w.fault_dlg: w.fault_dlg.grab().save("/home/claude/test/fault_dlg.png")
 srv.kill()

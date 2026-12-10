@@ -25,6 +25,10 @@ class Transport(QObject):
     def write(self, b: bytes): ...
     def close(self): ...
     def label(self) -> str: return "?"
+    def raw_handle(self):
+        """(kind, OS handle) for the laser-safety watchdog, which writes 'laser off' from its own thread
+        straight to the OS when the UI thread is frozen. None if not open."""
+        return None
 
 
 class SerialTransport(Transport):
@@ -73,6 +77,12 @@ class SerialTransport(Transport):
 
     def label(self):
         return f"USB {self.port_name} @ {self.baud}"
+
+    def raw_handle(self):
+        try:
+            return ("serial", int(self.p.handle())) if self.p.isOpen() else None
+        except (RuntimeError, TypeError, ValueError):
+            return None
 
 
 class TcpTransport(Transport):
@@ -123,6 +133,13 @@ class TcpTransport(Transport):
 
     def label(self):
         return f"WiFi {self.host}:{self.port}"
+
+    def raw_handle(self):
+        try:
+            fd = int(self.s.socketDescriptor())
+            return ("tcp", fd) if fd > 0 and self.s.state() == QAbstractSocket.ConnectedState else None
+        except (RuntimeError, TypeError, ValueError):
+            return None
 
 
 def make_transport(ep: dict) -> Transport:

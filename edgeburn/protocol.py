@@ -570,7 +570,14 @@ class Streamer:
         st = self.status
         st["state"] = m.group(1)
         st["bf"] = None
-        for part in m.group(2).split("|"):
+        parts = m.group(2).split("|")
+        # accessory state (A:S = laser on via M3, A:C = via M4). GRBL sends it alongside Ov, and leaves it
+        # out of such a report when nothing is on; reports without Ov keep the last known value.
+        if any(p.startswith("A:") for p in parts):
+            st["acc"] = next(p[2:] for p in parts if p.startswith("A:"))
+        elif any(p.startswith("Ov:") for p in parts) or "acc" not in st:
+            st["acc"] = ""
+        for part in parts:
             if ":" not in part:
                 continue
             k, v = part.split(":", 1)

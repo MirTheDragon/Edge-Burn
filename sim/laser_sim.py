@@ -22,6 +22,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sim_grbl import SimGrbl  # noqa: E402
 
 
+def _dump_events(a, dev, now_sim, state):
+    """--events FILE: the sim's safety log as JSON, refreshed ~4x a second (for the watchdog tests)."""
+    if not a.events or now_sim - state.get("t", -1) < 0.25:
+        return
+    state["t"] = now_sim
+    import json
+    tmp = a.events + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"now": now_sim, "events": dev.events, "burns": len(dev.burns), "last_burn_t": dev.last_burn_t,
+                   "spindle": dev.modal["spindle"], "S": dev.modal["S"], "state": dev.state}, f)
+    os.replace(tmp, a.events)
+
+
 def run_tcp(a):
     dev = SimGrbl(homing=True, ip=a.host if a.host not in ("0.0.0.0", "") else "192.168.1.57")
     srv = socket.socket()
@@ -43,6 +56,7 @@ def run_tcp(a):
             d += a.spike
         return d / 1000.0
 
+    dump_state = {}
     print(f"laser sim listening on {a.host}:{a.port}", flush=True)
     while True:
         now = time.monotonic()
@@ -71,6 +85,7 @@ def run_tcp(a):
         while to_dev and to_dev[0][0] <= now:
             dev.receive(to_dev.popleft()[1], now - t0)
         dev.step(now - t0, max(now - last, 1e-4))
+        _dump_events(a, dev, now - t0, dump_state)
         last = now
         if out:
             due = max(now + lat(), to_host[-1][0] if to_host else 0)
@@ -102,6 +117,7 @@ def run_serial(a):
     t0 = last = time.monotonic()
     rx_free = tx_free = t0
     inq: deque = deque()
+    dump_state = {}
     os.set_blocking(m, False)
     while True:
         now = time.monotonic()
@@ -117,6 +133,7 @@ def run_serial(a):
         while inq and inq[0][0] <= now:
             dev.receive(inq.popleft()[1], now - t0)
         dev.step(now - t0, max(now - last, 1e-4))
+        _dump_events(a, dev, now - t0, dump_state)
         last = now
         if out and tx_free <= now:
             n = max(1, int((now - tx_free) * BPS) + 1) if tx_free < now else 1
@@ -140,5 +157,6 @@ if __name__ == "__main__":
     ap.add_argument("--spike-rate", type=float, default=0.02)
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--name-file", default="")
+    ap.add_argument("--events", default="", help="write the safety event log (JSON) here")
     a = ap.parse_args()
     run_tcp(a) if a.mode == "tcp" else run_serial(a)

@@ -11,6 +11,8 @@ from .protocol import (Streamer, JobProgram, RT_RESET, RT_STATUS, RT_HOLD, RT_RE
                        GRBL_ERRORS, GRBL_ALARMS)
 from .transport import Scanner, make_transport, endpoint_label
 from .model import CONFIG_DIR
+from .laser_safety import (line_fires, line_turns_off, program_fires, StallWatchdog, WatchdogProcess,
+                           kill_sequence, raw_write)
 
 RT_FEED_100, RT_FEED_P10, RT_FEED_M10, RT_FEED_P1, RT_FEED_M1 = b"\x90", b"\x91", b"\x92", b"\x93", b"\x94"
 RT_PWR_100, RT_PWR_P10, RT_PWR_M10, RT_PWR_P1, RT_PWR_M1 = b"\x99", b"\x9a", b"\x9b", b"\x9c", b"\x9d"
@@ -87,6 +89,22 @@ class Grbl(QObject):
         self.scanner.finished.connect(self._scan_finished)
         self._autoconnect_after_scan = False
         self.homing = False
+        # ---- laser safety: arming gate + watchdogs (see laser_safety.py)
+        self.armed = False
+        self.request_arm = None                  # UI hook: callable(kind, detail) -> bool (the goggles dialog)
+        self.held = False
+        self._manual_laser = False               # laser switched on by a console command
+        self._idle_off_t = 0.0
+        self.stall = StallWatchdog()
+        self.stall.start()
+        self.wdp = WatchdogProcess()
+        if cfg.get("watchdog_process", True):
+            self.wdp.start()
+        self._beats = 0
+        self.beat_timer = QTimer(self, interval=100)
+        self.beat_timer.timeout.connect(self._beat)
+        self.beat_timer.start()
+        self._trip_reported = None
 
     def _clock(self):
         return time.monotonic() - self.t0
@@ -157,6 +175,9 @@ class Grbl(QObject):
             return
         self.transport = None
         self.st.link_closed(reason)
+        self._manual_laser = False
+        self.disarm("connection lost")
+        self._update_watch()
         self.connected.emit(False, reason)
         if not self.user_disconnect:
             self.log.emit(f"link lost ({reason}) — reconnecting…", "err")
@@ -200,11 +221,105 @@ class Grbl(QObject):
             self.connected.emit(False, "disconnected")
 
     # ------------------------------------------------------------------ commands
-    def send(self, line: str, log_as: str | None = None):
+    def send(self, line: str, log_as: str | None = None) -> bool:
+        """Manual / console commands. Anything that could switch the laser on needs arming first."""
+        if line_fires(line, self._manual_laser):
+            if self.st.job_state != "none":
+                self.log.emit("laser commands can't be sent while a job is running or interrupted", "err")
+                return False
+            if not self._ensure_armed("manual", line):
+                return False
+            self._manual_laser = True
+            self._update_watch()
+        elif line_turns_off(line):
+            self._manual_laser = False
+            if self.st.job_state == "none":
+                self.disarm("laser switched off")
+            self._update_watch()
         self.st.send(line, log_as)
+        return True
 
-    def realtime(self, b: bytes):
+    def realtime(self, b: bytes) -> bool:
+        if b == RT_HOLD and self.st.job_state == "running":
+            self.held = True
+            self.disarm("job held")
+        elif b == RT_RESUME and self.held:
+            # continuing switches the laser back on: confirm again (the lid may have been opened)
+            if not self._ensure_armed("continue", "Continue the job after HOLD"):
+                return False
+            self.held = False
         self.st.realtime(b)
+        return True
+
+    # ------------------------------------------------------------------ laser safety
+    def _ensure_armed(self, kind: str, detail: str = "") -> bool:
+        if self.armed:
+            return True
+        if self.request_arm is not None and self.request_arm(kind, detail):
+            self.armed = True
+            self.log.emit("LASER ARMED — goggles on, enclosure closed", "info")
+            return True
+        self.log.emit(f"laser not armed — {kind} cancelled", "err")
+        return False
+
+    def disarm(self, why: str = ""):
+        if self.armed:
+            self.armed = False
+            self.log.emit(f"laser disarmed{': ' + why if why else ''}", "info")
+            self.event.emit("disarmed", why)
+
+    def laser_off(self, why: str = ""):
+        """Explicit laser off through the normal stream (M5), e.g. when a plate is finished."""
+        if self.st.link_up:
+            self.st.send("M5")
+        self._manual_laser = False
+        self.disarm(why)
+        self._update_watch()
+
+    def _laser_may_be_on(self) -> bool:
+        return self.st.job_state == "running" or self._manual_laser
+
+    def _update_watch(self):
+        on = self._laser_may_be_on() and self.transport is not None
+        if on and not self.stall.watching:
+            self.stall.watch(self.transport.raw_handle())
+        elif not on and self.stall.watching:
+            self.stall.unwatch()
+        if self.wdp.job != on or (on and self.wdp.ep != self.endpoint):
+            self.wdp.set_job(on, self.endpoint if on else None)
+
+    def _beat(self):
+        """UI-thread heartbeat for the watchdogs (if this stops, they act)."""
+        self.stall.beat()
+        self._beats += 1
+        if self._beats % 2 == 0:
+            self.wdp.beat()
+        self._update_watch()
+        t = self.stall.tripped
+        if t and t is not self._trip_reported:
+            self._trip_reported = t
+            self.disarm("watchdog")
+            self.log.emit(f"WATCHDOG: {t['why']} — sent feed hold, reset and laser off", "err")
+            self.event.emit("watchdog", t)
+        # idle monitor: the controller says the laser is on, but nothing should be burning
+        acc = self.st.status.get("acc", "")
+        if (self.st.link_up and not self._laser_may_be_on() and self.st.job_state == "none"
+                and ("S" in acc or "C" in acc) and time.monotonic() - self._idle_off_t > 2.0):
+            self._idle_off_t = time.monotonic()
+            self.st.send("M5")
+            self.log.emit("laser was on with no job running — switched off (M5)", "err")
+            self.event.emit("laser_forced_off", acc)
+
+    def shutdown(self):
+        """App exit / Windows shutdown: make sure the laser is off, then stand the watchdog process down."""
+        if self._laser_may_be_on() and self.transport is not None:
+            h = self.transport.raw_handle()
+            self.log.emit("closing during a job: feed hold, reset and laser off", "err")
+            kill_sequence(lambda b: raw_write(h, b)) if h else self.st.realtime(RT_RESET)
+        elif self.transport is not None and self.st.link_up:
+            self.st.send("M5")
+        self.stall.unwatch()
+        self.wdp.stop()
 
     def read_settings(self):
         if self.st.link_up and self.st.job_state != "running":
@@ -223,21 +338,38 @@ class Grbl(QObject):
     def job_running(self):
         return self.st.job_state == "running"
 
-    def run_job(self, program: JobProgram):
+    def run_job(self, program: JobProgram, detail: str = "") -> bool:
+        if program_fires(program.lines) and not self._ensure_armed("run", detail):
+            return False
+        self.held = False
         self.st.start(program)
         self.sleep.set(True)
         self._write_journal()
+        self._update_watch()
+        return True
 
-    def resume(self) -> bool:
+    def resume(self, detail: str = "") -> bool:
+        ok, why = self.st.can_resume()
+        if not ok:
+            return False
+        if not self._ensure_armed("resume", detail or "Resume the interrupted job"):
+            return False
         ok = self.st.resume()
         if ok:
+            self.held = False
             self.sleep.set(True)
+            self._update_watch()
+        else:
+            self.disarm("resume refused")
         return ok
 
     def abort(self):
         self.st.abort()
         self.sleep.set(False)
         self._clear_journal()
+        self.held = False
+        self.disarm("job stopped")
+        self._update_watch()
 
     def soft_reset(self):
         if self.st.job_state == "running":
@@ -264,14 +396,22 @@ class Grbl(QObject):
     def _on_event(self, kind, d):
         if kind == "fault":
             self._write_journal()
+            self.held = False
+            self.disarm("job interrupted")
+            self._update_watch()
             self.fault.emit(d)
         elif kind == "job_done":
             self.sleep.set(False)
             if self.st.job is None:
                 self._clear_journal()
+            self.held = False
+            self.laser_off("plate finished — laser off")
             self.job_done.emit(True)
         elif kind == "aborted":
             self.sleep.set(False)
+            self.held = False
+            self.disarm("job stopped")
+            self._update_watch()
             self.job_done.emit(False)
         elif kind == "link_dead":
             if self.transport:

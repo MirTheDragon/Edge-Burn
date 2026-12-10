@@ -1,8 +1,8 @@
 """Sliding side panels and edge handles."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal, QVariantAnimation, QEasingCurve, QPoint, QRect, QObject, QEvent
-from PySide6.QtGui import QPainter, QColor, QPen, QFont, QKeyEvent
+from PySide6.QtCore import Qt, Signal, QVariantAnimation, QEasingCurve, QPoint, QPointF, QRect, QRectF, QObject, QEvent
+from PySide6.QtGui import QPainter, QColor, QPen, QFont, QKeyEvent, QLinearGradient
 from PySide6.QtWidgets import QWidget, QSizePolicy, QDoubleSpinBox, QApplication
 
 from . import theme
@@ -135,6 +135,12 @@ class DecimalKeyFix(QObject):
     keyboard was silently dropped and 19.88 became 198."""
 
     def eventFilter(self, obj, ev):
+        try:
+            return self._filter(obj, ev)
+        except RuntimeError:                     # a widget mid-destruction: let Qt handle the event
+            return False
+
+    def _filter(self, obj, ev):
         if ev.type() == QEvent.KeyPress and ev.text() in (".", ",") and \
                 not ev.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
             box = obj if isinstance(obj, QDoubleSpinBox) else obj.parent() if isinstance(obj.parent(), QDoubleSpinBox) else None
@@ -146,3 +152,193 @@ class DecimalKeyFix(QObject):
                     QApplication.sendEvent(obj, fixed)
                     return True
         return False
+
+
+# ---------------------------------------------------------------- theme switch + preview
+class ThemePreview(QWidget):
+    """Hover card: both themes drawn as miniature Edge Burn windows, the active one marked."""
+    W, H = 236, 150
+
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.ToolTip | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setFixedSize(self.W * 2 + 36, self.H + 58)
+        self.active = "night"
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pal = theme.PALETTES[theme.NAME]
+        p.setPen(QPen(QColor(pal["LINE"]), 1))
+        p.setBrush(QColor(pal["BG2"]))
+        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 6, 6)
+        for i, name in enumerate(("night", "studio")):
+            x = 12 + i * (self.W + 12)
+            self._mini(p, QRectF(x, 12, self.W, self.H), theme.PALETTES[name], name == self.active)
+            pp = theme.PALETTES[name]
+            f = QFont(self.font())
+            f.setPointSizeF(9)
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor(pp["RED"]))
+            p.drawText(QRectF(x, self.H + 16, self.W, 16), Qt.AlignLeft, pp["LABEL"].upper()
+                       + ("   ● current" if name == self.active else ""))
+            f.setBold(False)
+            f.setPointSizeF(8)
+            p.setFont(f)
+            p.setPen(QColor(pal["TEXT_DIM"]))
+            p.drawText(QRectF(x, self.H + 32, self.W, 16), Qt.AlignLeft, pp["BLURB"])
+
+    @staticmethod
+    def _mini(p, r, c, active):
+        """A tiny Edge Burn window in palette c."""
+        p.save()
+        p.setClipRect(r)
+        p.fillRect(r, QColor(c["BG1"]))
+        x, y, w, h = r.x(), r.y(), r.width(), r.height()
+        # menu bar + title
+        p.fillRect(QRectF(x, y, w, 10), QColor(c["BG0"]))
+        p.fillRect(QRectF(x + w - 52, y + 3, 44, 4), QColor(c["RED"]))
+        # left panel: tabs, file cards, buttons
+        lp = QRectF(x + 4, y + 14, 62, h - 18)
+        p.fillRect(lp, QColor(c["BG2"]))
+        for i in range(3):
+            p.fillRect(QRectF(lp.x() + 2 + i * 20, lp.y() + 2, 18, 5),
+                       QColor(c["TAB"] if i == 0 else c["BG3"]))
+        for i in range(2):
+            for j in range(2):
+                p.fillRect(QRectF(lp.x() + 3 + j * 29, lp.y() + 11 + i * 24, 27, 21), QColor(c["BG0"]))
+                p.setPen(QPen(QColor(c["RED"]), 1))
+                p.drawRect(QRectF(lp.x() + 8 + j * 29, lp.y() + 15 + i * 24, 14, 9))
+        for i, k in enumerate(("RED", "OK", "HOLD")):
+            p.setPen(QPen(QColor(c[k]), 1))
+            p.setBrush(QColor(c["BG1"]))
+            p.drawRoundedRect(QRectF(lp.x() + 3, lp.y() + 62 + i * 11, 56, 8), 2, 2)
+        # canvas: bed, grid, shapes, rulers
+        cv = QRectF(x + 70, y + 14, w - 74 - 44, h - 18)
+        p.fillRect(cv, QColor(c["BG0"]))
+        bed = cv.adjusted(10, 6, -6, -12)
+        p.fillRect(bed, QColor(c["BED_FILL"]))
+        p.setPen(QPen(QColor(c["GRID_MAJOR"]), 1))
+        for i in range(1, 6):
+            gx = bed.x() + bed.width() * i / 6
+            p.drawLine(QPointF(gx, bed.top()), QPointF(gx, bed.bottom()))
+        for i in range(1, 4):
+            gy = bed.y() + bed.height() * i / 4
+            p.drawLine(QPointF(bed.left(), gy), QPointF(bed.right(), gy))
+        p.setPen(QPen(QColor(c["BED_EDGE"]), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(bed)
+        p.setPen(QPen(QColor(c["JOBBOX"]), 1, Qt.DashLine))
+        p.drawRect(bed.adjusted(8, 10, -10, -16))
+        for col, rr in (("#e3122b", QRectF(bed.x() + 12, bed.y() + 14, 26, 18)),
+                        ("#ff6a1a", QRectF(bed.x() + 44, bed.y() + 12, 22, 22)),
+                        ("#f2f2f5", QRectF(bed.x() + 16, bed.y() + 40, 40, 6))):
+            p.setPen(QPen(QColor(col), 1.2))
+            p.drawRoundedRect(rr, 3, 3)
+        p.setPen(QPen(QColor(c["TRAVEL"]), 1, Qt.DotLine))
+        p.drawLine(QPointF(bed.x() + 38, bed.y() + 23), QPointF(bed.x() + 44, bed.y() + 23))
+        p.setPen(QColor(c["RULER_TEXT"]))
+        f = QFont(p.font())
+        f.setPointSizeF(5)
+        p.setFont(f)
+        for i in range(4):
+            p.drawText(QRectF(cv.x() + 12 + i * 22, cv.bottom() - 10, 20, 8), Qt.AlignCenter, str(i * 50))
+        # layers panel
+        rp = QRectF(x + w - 42, y + 14, 38, h - 18)
+        p.fillRect(rp, QColor(c["BG2"]))
+        for i, k in enumerate(("TEXT", "RED", "TEXT_DIM", "NUM", "STR", "TEXT")):
+            p.fillRect(QRectF(rp.x() + 3 + (4 if i % 3 else 0), rp.y() + 4 + i * 9, 24, 4), QColor(c[k]))
+        p.restore()
+        p.setPen(QPen(QColor(c["RED"] if active else c["LINE"]), 2 if active else 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 4, 4)
+
+
+class ThemeSwitch(QWidget):
+    """Slide switch: NIGHT (red, low blue light) ⇄ STUDIO (multicolour). Hover shows both."""
+    changed = Signal(str)
+
+    def __init__(self, name="night", parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(24)
+        self.setMinimumWidth(150)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("")
+        self.name = name
+        self.pos_t = 1.0 if name == "studio" else 0.0
+        self.anim = QVariantAnimation(self, duration=220, easingCurve=QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(self._set_t)
+        self.preview = ThemePreview()
+        self._press_x = None
+
+    def _set_t(self, v):
+        self.pos_t = float(v)
+        self.update()
+
+    def set_name(self, name, emit=True):
+        if name == self.name:
+            return
+        self.name = name
+        self.anim.stop()
+        self.anim.setStartValue(self.pos_t)
+        self.anim.setEndValue(1.0 if name == "studio" else 0.0)
+        self.anim.start()
+        self.preview.active = name
+        self.preview.update()
+        if emit:
+            self.changed.emit(name)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._press_x = e.position().x()
+
+    def mouseReleaseEvent(self, e):
+        if self._press_x is None:
+            return
+        dx = e.position().x() - self._press_x
+        self._press_x = None
+        if abs(dx) > 8:                                     # dragged the knob
+            self.set_name("studio" if dx > 0 else "night")
+        else:                                               # clicked
+            self.set_name("night" if self.name == "studio" else "studio")
+
+    def enterEvent(self, e):
+        self.preview.active = self.name
+        g = self.mapToGlobal(QPoint(0, 0))
+        self.preview.move(g.x(), g.y() - self.preview.height() - 6)
+        self.preview.show()
+        self.preview.raise_()
+
+    def leaveEvent(self, e):
+        self.preview.hide()
+
+    def hideEvent(self, e):
+        self.preview.hide()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(theme.LINE), 1))
+        p.setBrush(QColor(theme.BG2))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        half = r.width() / 2
+        knob = QRectF(r.x() + 2 + (half - 2) * self.pos_t, r.y() + 2, half - 2, r.height() - 4)
+        if self.pos_t > 0.5:
+            g = QLinearGradient(knob.topLeft(), knob.topRight())
+            for i, k in enumerate(("RED", "WARN", "STR", "OK", "INFO", "NUM")):
+                g.setColorAt(i / 5, QColor(theme.PALETTES["studio"][k]))
+            p.setBrush(g)
+        else:
+            p.setBrush(QColor(theme.PALETTES["night"]["RED_DARK"]))
+        p.setPen(QPen(QColor(theme.RED), 1))
+        p.drawRoundedRect(knob, knob.height() / 2, knob.height() / 2)
+        f = QFont(self.font())
+        f.setPointSizeF(7.5)
+        f.setBold(True)
+        f.setLetterSpacing(QFont.AbsoluteSpacing, 1.2)
+        p.setFont(f)
+        for i, (label, on) in enumerate((("NIGHT", self.pos_t <= 0.5), ("STUDIO", self.pos_t > 0.5))):
+            p.setPen(QColor("#101010") if (on and i == 1) else QColor(theme.WHITE) if on else QColor(theme.TEXT_DIM))
+            p.drawText(QRectF(r.x() + i * half, r.y(), half, r.height()), Qt.AlignCenter, label)

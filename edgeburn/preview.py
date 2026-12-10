@@ -26,12 +26,12 @@ class PreviewBar(QWidget):
         self.speed = 5
         self.playing = False
         self.setObjectName("previewbar")
-        self.setStyleSheet(f"QWidget#previewbar {{ background: {theme.BG1}; border-top: 1px solid {theme.RED}; }}")
+        theme.styled(self, lambda: f"QWidget#previewbar {{ background: {theme.BG1}; border-top: 1px solid {theme.RED}; }}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 5, 10, 5)
         lay.setSpacing(6)
         tag = QLabel("CUT PREVIEW")
-        tag.setStyleSheet(f"color: {theme.RED}; font-weight: bold; letter-spacing: 2px;")
+        theme.styled(tag, lambda: f"color: {theme.RED}; font-weight: bold; letter-spacing: 2px;")
         lay.addWidget(tag)
         self.play = QPushButton("▶")
         self.play.setFixedWidth(40)
@@ -66,7 +66,7 @@ class PreviewBar(QWidget):
         self.now_lbl.setTextFormat(Qt.RichText)
         self.now_lbl.setMinimumWidth(110)
         self.now_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.now_lbl.setStyleSheet(f"color: {theme.TEXT_DIM};")
+        theme.styled(self.now_lbl, lambda: f"color: {theme.TEXT_DIM};")
         self.now_lbl.hide()          # shown on the canvas instead (the bar is too tight for it)
         lay.addWidget(self.now_lbl)
         x = QPushButton("✕")
