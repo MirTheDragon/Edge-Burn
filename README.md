@@ -153,8 +153,9 @@ link is fast enough before you trust it with a long job.
 
 ### Two themes: Night and Studio
 The switch under RESET 100% toggles **Night** (red on black, almost no blue light, easy on the eyes in a dark
-workshop) and **Studio** (a multicolour code-editor style with the same laser-red accent: run in green, hold in
-orange, connect in cyan, numbers in purple, the job box in yellow). Hover over it to see both. Your choice is
+workshop) and **Studio** (a multicolour code-editor style: run in green, hold in orange, connect and selection in cyan,
+numbers in purple, the job box in yellow; red is kept for the menus, STOP and warnings only, never in the
+canvas, layers list or file cards; a red style colour such as Cut is shown in blue). Hover over it to see both. Your choice is
 remembered.
 
 Every layer and group gets its own colour from the theme's palette (warm reds, oranges and ambers in Night;
@@ -383,7 +384,7 @@ Everything below runs headless; no laser is needed.
 | `python sim/layers_menu_test.py` | layers, grouping, ungrouping, right-click menus, styles and group and style colours in canvas, list and preview: 42 checks |
 | `python sim/laser_safety_test.py` | arming gate, job-end laser off, idle monitor, and the freeze / crash watchdogs against the laser simulator over WiFi and USB: 32 checks |
 | `python sim/arm_dialog_test.py` | the goggles dialog can only be confirmed by a mouse drag: 13 checks |
-| `python sim/theme_test.py` | Night ⇄ Studio switch, live and remembered, file cards in the same colours: 15 checks |
+| `python sim/theme_test.py` | Night ⇄ Studio switch, live and remembered, file cards in the same colours, no red in Studio's content: 26 checks |
 | `python sim/stream_view_test.py` | the rolling G-code stream: right line and colour in the preview, a run and after a resume: 19 checks |
 | `python sim/run_failures.py` | the real streamer against a simulated GRBL over modelled USB and WiFi links, through 17 failure scenarios → [SIMULATION.md](SIMULATION.md) |
 | `python sim/e2e_wifi_test.py` | the whole app against a simulated WiFi laser that drops the connection mid-job |

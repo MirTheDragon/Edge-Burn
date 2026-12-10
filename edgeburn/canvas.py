@@ -80,7 +80,7 @@ class ShapeItem(QGraphicsPathItem):
         z = self.canvas.zoom()
         preset = self.canvas.presets.get(self.shape_ref.preset)
         skip = preset is not None and preset.mode == "skip"
-        col = QColor(preset.color if preset else theme.TEXT)
+        col = QColor(theme.style_color(preset.color) if preset else theme.TEXT)
         if not skip and self.shape_ref.id in self.canvas.color_of:      # colour by layer / group
             col = QColor(self.canvas.color_of[self.shape_ref.id])
         sel = self.isSelected()
@@ -99,9 +99,9 @@ class ShapeItem(QGraphicsPathItem):
             c.setAlpha(45)
             painter.fillPath(self.closed_path, QBrush(c, Qt.Dense5Pattern if not sel else Qt.Dense4Pattern))
         if sel:
-            glow = QPen(QColor(theme.RED), 5 / z)
+            glow = QPen(QColor(theme.SEL), 5 / z)
             glow.setCosmetic(False)
-            c = QColor(theme.RED)
+            c = QColor(theme.SEL)
             c.setAlpha(90)
             glow.setColor(c)
             painter.setPen(glow)
@@ -324,7 +324,7 @@ class Canvas(QGraphicsView):
             b, x0, y0, x1, y1 = tl[k][:5]
             si = tl[k][7]
             if b:
-                col = cols[si] if 0 <= si < len(cols) else theme.RED_HOT
+                col = cols[si] if 0 <= si < len(cols) else theme.SEL_HOT
                 path = S["burn"].get(col)
                 if path is None:
                     path = S["burn"][col] = QPainterPath()
@@ -582,7 +582,7 @@ class Canvas(QGraphicsView):
         # laser crosshair
         lx, ly = self.laser
         r = 14 / z
-        painter.setPen(QPen(QColor(theme.RED_HOT), 2 / z))
+        painter.setPen(QPen(QColor(theme.LASER), 2 / z))
         painter.drawLine(QPointF(lx - r, ly), QPointF(lx + r, ly))
         painter.drawLine(QPointF(lx, ly - r), QPointF(lx, ly + r))
         painter.drawEllipse(QPointF(lx, ly), r * 0.45, r * 0.45)
@@ -607,7 +607,7 @@ class Canvas(QGraphicsView):
                 hot = n == active
                 painter.setPen(Qt.NoPen)
                 own = self.color_of.get(s.id)
-                painter.setBrush(QColor(theme.RED) if hot else QColor(own).darker(240) if own else QColor(theme.RED_DARK))
+                painter.setBrush(QColor(theme.SEL) if hot else QColor(own).darker(240) if own else QColor(theme.SEL_DARK))
                 if own and not hot:
                     painter.setPen(QPen(QColor(own).darker(130), 1))
                 painter.drawRoundedRect(box, 3, 3)
@@ -648,7 +648,7 @@ class Canvas(QGraphicsView):
             if sy < vh - 30:
                 painter.drawText(QRectF(0, sy - 9, rw - 6, 18), Qt.AlignRight | Qt.AlignVCenter, f"{y:g}")
             y += step
-        painter.setPen(QColor(theme.RED))
+        painter.setPen(QColor(theme.SEL))
         painter.drawText(QRectF(0, vh - 20, rw, 18), Qt.AlignCenter, "mm")
         # job box size / bounds warning
         if self._job_box:

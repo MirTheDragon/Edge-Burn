@@ -50,7 +50,7 @@ check("switching to Studio restyles the app", theme.NAME == "studio" and app.sty
       and theme.RED == theme.PALETTES["studio"]["RED"])
 check("stream view follows", w.stream.bg.name() == theme.PALETTES["studio"]["BG0"].lower())
 pv = [lb for lb in w.preview_bar.findChildren(QLabel) if "CUT PREVIEW" in lb.text()]
-check("inline-styled widgets follow", bool(pv) and theme.PALETTES["studio"]["RED"] in pv[0].styleSheet())
+check("inline-styled widgets follow", bool(pv) and theme.PALETTES["studio"]["SEL"] in pv[0].styleSheet())
 check("choice is saved", json.load(open(cfgdir / "app.json")).get("theme") == "studio")
 w.close()
 settle()
@@ -109,8 +109,40 @@ for name in ("night", "studio"):
 w2.act_color_by_group.setChecked(False)
 settle(0.3)
 img = card_colours(demo)
-check("by style: the card follows the style colours", img is not None and has_colour(img, w2.preset_map()["Cut"].color)
+check("by style: the card follows the style colours", img is not None and has_colour(img, theme.style_color(w2.preset_map()["Cut"].color))
       and not has_colour(img, theme.GROUPS[1]))
 w2.act_color_by_group.setChecked(True)
+
+
+# ---- Studio keeps red out of the canvas, the layers list and the file cards (both colour modes)
+def red_pixels(img):
+    n = 0
+    for y in range(0, img.height(), 2):
+        for x in range(0, img.width(), 2):
+            c = img.pixelColor(x, y)
+            h, sat, val = c.hsvHueF(), c.hsvSaturationF(), c.valueF()
+            if h >= 0 and (h < 0.045 or h > 0.93) and sat > 0.45 and val > 0.3:
+                n += 1
+    return n
+
+
+w2.set_theme("studio")
+for by_group in (True, False):
+    w2.act_color_by_group.setChecked(by_group)
+    settle(0.3)
+    w2.canvas.scene().clearSelection()
+    w2.canvas.scene().items()[0].setSelected(True) if w2.canvas.scene().items() else None
+    card_colours(demo)
+    settle(0.3)
+    mode = "group" if by_group else "style"
+    for nm, wid in (("canvas", w2.canvas.viewport()), ("layers list", w2.layers),
+                    ("file cards", w2.explorer.list.viewport()), ("file browser", w2.explorer),
+                    ("coordinate box", w2.dro)):
+        n = red_pixels(wid.grab().toImage())
+        check(f"studio, colour by {mode}: no red in the {nm}", n == 0, f"{n} red pixels")
+w2.act_color_by_group.setChecked(True)
+w2.set_theme("night")
+settle(0.3)
+check("night still uses red for shapes and selection", red_pixels(w2.canvas.viewport().grab().toImage()) > 0)
 w2.explorer.list.viewport().grab().save(os.path.join(home, "card.png"))
 print(f"\n{passed} checks passed")

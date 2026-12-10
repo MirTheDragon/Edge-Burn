@@ -116,7 +116,7 @@ class EdgeHandle(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.BG3 if self.hover else theme.BG1))
-        p.setPen(QPen(QColor(theme.RED if self.hover else theme.RED_DARK), 1))
+        p.setPen(QPen(QColor(theme.SEL if self.hover else theme.SEL_DARK), 1))
         x = 0 if self.panel.side == "left" else self.width() - 1
         p.drawLine(x, 0, x, self.height())
         open_ = self.panel.expanded
@@ -124,7 +124,7 @@ class EdgeHandle(QWidget):
         f = QFont()
         f.setPointSize(9)
         p.setFont(f)
-        p.setPen(QColor(theme.RED if self.hover else theme.TEXT_DIM))
+        p.setPen(QColor(theme.SEL if self.hover else theme.TEXT_DIM))
         p.drawText(self.rect(), Qt.AlignCenter, "‹" if left_arrow else "›")
 
 

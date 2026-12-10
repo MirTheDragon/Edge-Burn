@@ -26,12 +26,12 @@ class PreviewBar(QWidget):
         self.speed = 5
         self.playing = False
         self.setObjectName("previewbar")
-        theme.styled(self, lambda: f"QWidget#previewbar {{ background: {theme.BG1}; border-top: 1px solid {theme.RED}; }}")
+        theme.styled(self, lambda: f"QWidget#previewbar {{ background: {theme.BG1}; border-top: 1px solid {theme.SEL}; }}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 5, 10, 5)
         lay.setSpacing(6)
         tag = QLabel("CUT PREVIEW")
-        theme.styled(tag, lambda: f"color: {theme.RED}; font-weight: bold; letter-spacing: 2px;")
+        theme.styled(tag, lambda: f"color: {theme.SEL}; font-weight: bold; letter-spacing: 2px;")
         lay.addWidget(tag)
         self.play = QPushButton("▶")
         self.play.setFixedWidth(40)
@@ -153,7 +153,7 @@ class PreviewBar(QWidget):
         self.time_lbl.setText(f"{_fmt(self.t)} / {_fmt(self.T)}  ({self.speed}×)")
         si = self.canvas.sim["si"] if self.canvas.sim else -1
         if 0 <= si < len(self.names):
-            c = self.colors[si] if si < len(self.colors) else theme.RED
+            c = self.colors[si] if si < len(self.colors) else theme.SEL
             self.now_lbl.setText(f"<span style='color:{c}'>■</span> #{si + 1}  {self.names[si]}")
             self.canvas.sim_now = (f"▶ #{si + 1}  {self.names[si]}", c)
         else:

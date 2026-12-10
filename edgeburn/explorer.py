@@ -58,7 +58,7 @@ class _ThumbJob(QRunnable):
                 if not doc.visible(s.id, s.visible):
                     continue
                 pre = getattr(s, "preset", "")
-                col = colors.get(pre, theme.RED)
+                col = theme.style_color(colors.get(pre, theme.SEL))
                 if pre not in skip and s.id in node:            # same colours as the main window
                     col = node[s.id]
                 polys += [(col, pl) for pl in s.world()]
@@ -115,7 +115,7 @@ class CardDelegate(QStyledItemDelegate):
         sel = bool(opt.state & QStyle.State_Selected)
         current = path and self.ex.current and os.path.normcase(path) == os.path.normcase(self.ex.current)
         rad = theme.RADIUS + 1
-        border = theme.RED if current else (theme.RED_DARK if sel or hover else theme.LINE)
+        border = theme.SEL if current else (theme.SEL_DARK if sel or hover else theme.LINE)
         p.setPen(QPen(QColor(border), 2 if current else 1))
         p.setBrush(QColor(theme.BG3 if hover else theme.BG2))
         p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
@@ -123,7 +123,7 @@ class CardDelegate(QStyledItemDelegate):
         name = os.path.basename(path) if path else ""
         f = QFont(p.font())
         if kind in ("dir", "up"):
-            p.setPen(QColor(theme.RED))
+            p.setPen(QColor(theme.SEL))
             f.setPointSizeF(10)
             p.setFont(f)
             p.drawText(r.adjusted(10, 0, -6, 0), Qt.AlignVCenter | Qt.AlignLeft,
@@ -163,7 +163,7 @@ class CardDelegate(QStyledItemDelegate):
         p.drawText(QRect(r.x() + 8, y + 17, r.width() - 16, 16), Qt.AlignLeft | Qt.AlignVCenter, meta)
         if current:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(theme.RED))
+            p.setBrush(QColor(theme.SEL))
             p.drawRoundedRect(QRectF(r.x() + 1, r.y() + 8, 3, r.height() - 16), 1.5, 1.5)
             p.setBrush(Qt.NoBrush)
         p.restore()
@@ -235,7 +235,7 @@ class FileExplorer(QWidget):
         theme.styled(self.dirs, lambda: f"QListWidget {{ background: {theme.BG1}; border: none; }}"
                                 f"QListWidget::item {{ background: {theme.BG2}; border: 1px solid {theme.LINE}; "
                                 f"padding: 3px 8px; color: {theme.TEXT}; border-radius: {theme.RADIUS}px; }}"
-                                f"QListWidget::item:hover {{ border: 1px solid {theme.RED}; }}")
+                                f"QListWidget::item:hover {{ border: 1px solid {theme.SEL}; }}")
         self.dirs.itemClicked.connect(lambda it: self.set_folder(it.data(ROLE_PATH)))
         lay.addWidget(self.dirs)
         self.list = QListWidget()
@@ -306,9 +306,9 @@ class FileExplorer(QWidget):
         head.setProperty("mini", True)
         head.setCheckable(True)
         head.setChecked(True)
-        theme.styled(head, lambda: f"QPushButton {{ text-align: left; color: {theme.RED}; border: none; "
+        theme.styled(head, lambda: f"QPushButton {{ text-align: left; color: {theme.SEL}; border: none; "
                            f"background: transparent; letter-spacing: 2px; }}"
-                           f"QPushButton:hover {{ color: {theme.RED_HOT}; }}")
+                           f"QPushButton:hover {{ color: {theme.SEL_HOT}; }}")
         self.quick = QTreeWidget()
         self.quick.setHeaderHidden(True)
         self.quick.setColumnCount(2)
@@ -354,7 +354,7 @@ class FileExplorer(QWidget):
                 it.setForeground(1, QColor(theme.TEXT_DIM))
                 here = self.folder and os.path.normcase(os.path.normpath(pth)) == os.path.normcase(self.folder)
                 if here:
-                    it.setForeground(0, QColor(theme.RED))
+                    it.setForeground(0, QColor(theme.SEL))
                 exists = os.path.isdir(pth)
                 if not exists:
                     it.setForeground(0, QColor(theme.TEXT_DIM))

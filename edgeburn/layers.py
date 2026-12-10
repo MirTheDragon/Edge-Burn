@@ -182,7 +182,7 @@ class LayersPanel(QWidget):
                     it.setIcon(0, _swatch(self.color_of[nid], False, small=True))
                 p = presets.get(s.preset)
                 if p:
-                    it.setForeground(3, QColor(p.color))
+                    it.setForeground(3, QColor(theme.style_color(p.color)))
                 it.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsEditable | Qt.ItemIsDragEnabled)
             if nid in doc.groups:
                 eff_vis = all(doc.groups[a].visible for a in [nid] + doc.ancestors(nid))
@@ -192,7 +192,7 @@ class LayersPanel(QWidget):
                 it.setForeground(0, QColor(theme.TEXT_DIM))
             for c in (1, 2):
                 it.setTextAlignment(c, Qt.AlignCenter)
-            it.setForeground(1, QColor(theme.RED if it.text(1) == EYE_ON else theme.TEXT_DIM))
+            it.setForeground(1, QColor(theme.SEL if it.text(1) == EYE_ON else theme.TEXT_DIM))
             it.setForeground(2, QColor(theme.WARN if it.text(2) == LOCK_ON else theme.TEXT_DIM))
             if parent_item is None:
                 self.tree.addTopLevelItem(it)

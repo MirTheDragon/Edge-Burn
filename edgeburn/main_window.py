@@ -501,7 +501,7 @@ class MainWindow(QMainWindow):
         cwl.addWidget(self.canvas)
         # DRO overlay
         self.dro = QLabel(self.canvas)
-        theme.styled(self.dro, lambda: f"background: {theme.DRO_BG}; border: 1px solid {theme.RED_DARK};"
+        theme.styled(self.dro, lambda: f"background: {theme.DRO_BG}; border: 1px solid {theme.SEL_DARK};"
                                f"border-radius: {theme.RADIUS + 1}px;"
                                f"font-family: Consolas, monospace; font-size: 10pt; padding: 6px 10px;")
         self.dro.setTextFormat(Qt.RichText)
@@ -567,7 +567,7 @@ class MainWindow(QMainWindow):
         self.stop_btn.clicked.connect(self.stop_job)
         tbw = QWidget()
         tbw.setLayout(tb)
-        theme.styled(tbw, lambda: f"background: {theme.BG1}; border-top: 1px solid {theme.RED_DARK};")
+        theme.styled(tbw, lambda: f"background: {theme.BG1}; border-top: 1px solid {theme.SEL_DARK};")
         R.addWidget(tbw)
         h.addWidget(right, 1)
         # right: layers
@@ -619,7 +619,8 @@ class MainWindow(QMainWindow):
         self.dro.move(self.canvas.width() - self.dro.width() - 12, 28)
 
     def _set_dro(self, w, m):
-        r, d = theme.RED, theme.TEXT_DIM
+        self._dro_last = (w, m)
+        r, d = theme.SEL, theme.TEXT_DIM
         self.dro.setText(
             f"<table cellspacing=4><tr><td></td><td style='color:{d}'>X</td><td style='color:{d}'>Y</td></tr>"
             f"<tr><td style='color:{r}'>WPOS</td><td>{w[0]:9.3f}</td><td>{w[1]:9.3f}</td></tr>"
@@ -681,7 +682,7 @@ class MainWindow(QMainWindow):
                 cols.append(c)
                 labels.append(self.doc.groups[g].name if g else job.shape_styles[i])
             else:
-                cols.append(job.shape_colors[i])
+                cols.append(theme.style_color(job.shape_colors[i]))
                 labels.append(job.shape_styles[i])
         return cols, labels
 
@@ -703,7 +704,7 @@ class MainWindow(QMainWindow):
             it.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsDragEnabled)
             p = pm.get(s.preset)
             if p:
-                it.setForeground(2, QColor(p.color))
+                it.setForeground(2, QColor(theme.style_color(p.color)))
             it.setForeground(3, QColor(theme.WARN if oc else theme.TEXT_DIM))
             self.tree.addTopLevelItem(it)
             if s.id in sel:
@@ -942,7 +943,7 @@ class MainWindow(QMainWindow):
         head.setEnabled(False)
         sm = m.addMenu("Style")
         for p in self.presets:
-            a = sm.addAction(self._swatch(p.color), p.name, lambda n=p.name: self.set_style(ids, n))
+            a = sm.addAction(self._swatch(theme.style_color(p.color)), p.name, lambda n=p.name: self.set_style(ids, n))
             a.setCheckable(True)
             a.setChecked(styles == {p.name})
         sm.addSeparator()
@@ -1518,7 +1519,7 @@ class MainWindow(QMainWindow):
         self.cmd.setEnabled(on)
         if on:
             self.link_lbl.setText(f"● {label.upper()}")
-            self.link_lbl.setStyleSheet(f"color: {theme.RED}; font-size: 8pt; letter-spacing: 1px;")
+            self.link_lbl.setStyleSheet(f"color: {theme.OK}; font-size: 8pt; letter-spacing: 1px;")
         elif self.grbl.reconnecting:
             self.link_lbl.setText("◌ LINK LOST — RECONNECTING…")
             self.link_lbl.setStyleSheet(f"color: {theme.WARN}; font-size: 8pt; letter-spacing: 1px;")
@@ -1772,8 +1773,8 @@ class MainWindow(QMainWindow):
         homing = " · HOMING (5 = stop)" if self.grbl.homing else ""
         self.sb_jog.setText(f"NUMPAD JOG  F{self.jog_feed.value()}  {self.steps[self.jog_step.value()]:g} mm{homing}"
                             if on else "")
-        self.sb_jog.setStyleSheet(f"color: {theme.WHITE}; background: {theme.RED_DARK};" if on else "")
-        self.jog_frame.setStyleSheet(f"QFrame#jogframe {{ border: 1px solid {theme.RED}; "
+        self.sb_jog.setStyleSheet(f"color: {theme.WHITE}; background: {theme.SEL_DARK};" if on else "")
+        self.jog_frame.setStyleSheet(f"QFrame#jogframe {{ border: 1px solid {theme.SEL}; "
                                      f"border-radius: {theme.RADIUS}px; }}" if on else "")
         self.numpad_btn.setChecked(on)
 
@@ -1798,7 +1799,7 @@ class MainWindow(QMainWindow):
         job = self.job
         if exact:
             si = [s for ln, s in zip(job.lines, job.line_si) if ln.split(";")[0].strip()]
-            self.stream.load(prog.lines, si, self._job_colors()[0] if job is self.job else job.shape_colors, job.shape_names)
+            self.stream.load(prog.lines, si, self._job_colors()[0] if job is self.job else [theme.style_color(c) for c in job.shape_colors], job.shape_names)
             return
         by_name = {}
         for i, nm in enumerate(job.shape_names):
@@ -1807,7 +1808,7 @@ class MainWindow(QMainWindow):
         for pid in prog.line_path:
             name = prog.paths[pid].shape if 0 <= pid < len(prog.paths) else ""
             si.append(by_name.get(name, -1))
-        self.stream.load(prog.lines, si, self._job_colors()[0] if job is self.job else job.shape_colors, job.shape_names)
+        self.stream.load(prog.lines, si, self._job_colors()[0] if job is self.job else [theme.style_color(c) for c in job.shape_colors], job.shape_names)
 
     def _stream_run_start(self, prog):
         self._stream_load_program(prog, exact=True)
@@ -1840,7 +1841,7 @@ class MainWindow(QMainWindow):
 
     # =================================================================== console
     def log(self, text, kind="info"):
-        colors = {"tx": theme.TEXT_DIM, "rx": theme.TEXT, "info": theme.RED, "err": theme.WARN}
+        colors = {"tx": theme.TEXT_DIM, "rx": theme.TEXT, "info": theme.SEL, "err": theme.WARN}
         fmt = QTextCharFormat()
         fmt.setForeground(QColor(colors.get(kind, theme.TEXT)))
         prefix = {"tx": "> ", "rx": "", "info": "// ", "err": "!! "}.get(kind, "")
@@ -1859,6 +1860,9 @@ class MainWindow(QMainWindow):
         self.theme_sw.set_name(name, emit=False)
         if getattr(self, "doc", None) is not None:
             self._rebuild()                         # group colours come from the theme's palette
+        self.explorer._fill_quick()
+        if hasattr(self, "dro"):
+            self._set_dro(*getattr(self, "_dro_last", ((0, 0, 0), (0, 0, 0))))
         self.canvas.restyle()
         self.stream.restyle()
         for w in QApplication.instance().allWidgets():
