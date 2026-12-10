@@ -113,7 +113,7 @@ class ShapeItem(QGraphicsPathItem):
         painter.setPen(pen)
         painter.drawPath(self.closed_path)
         if self.open_ends:
-            if skip or not self.canvas.show_issues:
+            if skip or not self.canvas.show_issues or self.canvas.no_move:
                 painter.drawPath(self.open_path)
             else:
                 painter.setPen(QPen(QColor(theme.WARN), w * 1.4, Qt.DashLine))
@@ -150,6 +150,7 @@ class Canvas(QGraphicsView):
         theme.styled(self, lambda: f"background: {theme.BG0}; border: none;")
         self.bed_w, self.bed_h = 400.0, 400.0
         self.presets: dict[str, Preset] = {}
+        self.no_move = False
         self.color_of: dict[str, str] = {}     # shape id → colour when colouring by layer / group
         self.items_by_id: dict[str, ShapeItem] = {}
         self.out_ids: dict[str, float] = {}    # shape id -> mm outside the bed
@@ -220,7 +221,9 @@ class Canvas(QGraphicsView):
             it.setVisible(vis)
             flags = QGraphicsItem.ItemSendsGeometryChanges
             if not locked:
-                flags |= QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsMovable
+                flags |= QGraphicsItem.ItemIsSelectable
+                if not self.no_move:                 # G-code files: select, but never move
+                    flags |= QGraphicsItem.ItemIsMovable
             elif it.isSelected():
                 it.setSelected(False)
             it.setFlags(flags)
@@ -479,6 +482,7 @@ class Canvas(QGraphicsView):
 
     def _context_click(self, e):
         """Right click: act on the object under the cursor, keeping a multi-selection it belongs to."""
+        self.context_scene = self.mapToScene(e.position().toPoint())
         hit = None
         for it in self.items(e.position().toPoint()):
             if isinstance(it, ShapeItem) and it.isVisible():
@@ -594,7 +598,7 @@ class Canvas(QGraphicsView):
         f = QFont("Consolas")
         f.setPointSizeF(8.5)
         painter.setFont(f)
-        if self.show_order:
+        if self.show_order and not self.no_move:      # G-code files: the order is the file's own
             n = 0
             active = self.sim["si"] if self.sim else -2
             for s in self.order:

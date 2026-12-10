@@ -148,12 +148,18 @@ class GrblSettingsDialog(QDialog):
         row = QHBoxLayout()
         rd = QPushButton("Read")
         rd.clicked.connect(self.grbl.read_settings)
+        ex = QPushButton("Export…")
+        ex.setToolTip("Save these settings to a text file ($N=value per line)")
+        ex.clicked.connect(self.export_settings)
+        im = QPushButton("Import…")
+        im.setToolTip("Load settings from a file into the table; check them, then Write changes")
+        im.clicked.connect(self.import_settings)
         wr = QPushButton("Write changes")
         wr.setProperty("accent", True)
         wr.clicked.connect(self._write)
         close = QPushButton("Close")
         close.clicked.connect(self.accept)
-        row.addWidget(rd); row.addStretch(); row.addWidget(wr); row.addWidget(close)
+        row.addWidget(rd); row.addWidget(ex); row.addWidget(im); row.addStretch(); row.addWidget(wr); row.addWidget(close)
         lay.addLayout(row)
         self.original: dict[int, str] = {}
         self._loading = False
@@ -180,7 +186,51 @@ class GrblSettingsDialog(QDialog):
             return
         k = int(self.table.item(item.row(), 0).text()[1:])
         changed = item.text().strip() != self.original.get(k)
-        item.setForeground(QColor(theme.RED_HOT if changed else theme.TEXT))
+        item.setForeground(QColor(theme.WARN if changed else theme.TEXT))
+
+    def values(self) -> dict[int, str]:
+        out = {}
+        for r in range(self.table.rowCount()):
+            out[int(self.table.item(r, 0).text()[1:])] = self.table.item(r, 2).text().strip()
+        return out
+
+    def export_settings(self, fn: str | None = None):
+        from PySide6.QtWidgets import QFileDialog
+        if not fn:
+            fn, _ = QFileDialog.getSaveFileName(self, "Export GRBL settings", "grbl_settings.txt", "Text (*.txt *.nc)")
+        if not fn:
+            return
+        with open(fn, "w", encoding="utf-8") as f:
+            f.write("; GRBL settings exported by Edge Burn\n")
+            for k, v in sorted(self.values().items()):
+                f.write(f"${k}={v}    ; {GRBL_SETTINGS.get(k, '')}\n")
+        self.info.setText(f"Exported {self.table.rowCount()} settings to {fn}")
+
+    def import_settings(self, fn: str | None = None):
+        """Read $N=value lines into the table (marked as changed). Nothing is sent until Write changes."""
+        import re
+        from PySide6.QtWidgets import QFileDialog
+        if not fn:
+            fn, _ = QFileDialog.getOpenFileName(self, "Import GRBL settings", "", "Text (*.txt *.nc *.gcode);;All files (*)")
+        if not fn:
+            return
+        vals = {}
+        for ln in open(fn, encoding="utf-8", errors="replace"):
+            m = re.match(r"\s*\$(\d+)\s*=\s*([-+]?[\d.]+)", ln)
+            if m:
+                vals[int(m.group(1))] = m.group(2)
+        rows = {int(self.table.item(r, 0).text()[1:]): r for r in range(self.table.rowCount())}
+        n = unknown = 0
+        for k, v in vals.items():
+            if k in rows:
+                it = self.table.item(rows[k], 2)
+                if it.text().strip() != v:
+                    it.setText(v)
+                    n += 1
+            else:
+                unknown += 1
+        self.info.setText(f"Imported {len(vals)} settings, {n} differ from the controller (shown in orange). "
+                          f"Check them, then Write changes." + (f" {unknown} not on this controller, skipped." if unknown else ""))
 
     def _write(self):
         changes = []
@@ -248,6 +298,27 @@ class AppSettingsDialog(QDialog):
         lay.addRow(t2)
         lay.addRow("Repair: join gaps up to (mm)", self.tol)
         lay.addRow("Auto order: row band (mm)", self.band)
+        t3 = QLabel("AUTO-COOLING")
+        t3.setProperty("role", "title")
+        lay.addRow(t3)
+        self.cool = QCheckBox("Give the laser a break during long jobs (between paths, never mid-cut)")
+        self.cool.setChecked(bool(cfg.get("cool_enabled", False)))
+        self.cool_on = dspin(cfg.get("cool_on_min", 10), 1, 240)
+        self.cool_off = dspin(cfg.get("cool_off_s", 60), 5, 3600, 0)
+        self.cool_ask = QComboBox()
+        self.cool_ask.addItem("Ask with the laser-on prompt (safest)", True)
+        self.cool_ask.addItem("Continue automatically", False)
+        self.cool_ask.setCurrentIndex(0 if cfg.get("cool_ask", True) else 1)
+        lay.addRow("", self.cool)
+        lay.addRow("Burn for (min)", self.cool_on)
+        lay.addRow("Then cool for (s)", self.cool_off)
+        lay.addRow("After the break", self.cool_ask)
+        t4 = QLabel("SOUNDS")
+        t4.setProperty("role", "title")
+        lay.addRow(t4)
+        self.sounds = QCheckBox("Play a sound when a job finishes, fails, or the laser connects / disconnects")
+        self.sounds.setChecked(bool(cfg.get("sounds", True)))
+        lay.addRow("", self.sounds)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
         lay.addRow(bb)
@@ -256,7 +327,10 @@ class AppSettingsDialog(QDialog):
         self.cfg.update(link_pref=self.pref.currentData(), auto_connect=self.autoc.isChecked(),
                         wifi_host=self.host.text().strip(), baud=int(self.baud.currentText()),
                         safe_mode=self.safe.isChecked(), timeout_usb=self.tu.value(), timeout_wifi=self.tw.value(),
-                        rx_buffer=self.rx.value(), join_tol=self.tol.value(), order_band=self.band.value())
+                        rx_buffer=self.rx.value(), join_tol=self.tol.value(), order_band=self.band.value(),
+                        cool_enabled=self.cool.isChecked(), cool_on_min=self.cool_on.value(),
+                        cool_off_s=self.cool_off.value(), cool_ask=self.cool_ask.currentData(),
+                        sounds=self.sounds.isChecked())
         return self.cfg
 
 
@@ -789,3 +863,283 @@ class KerfTestDialog(QDialog):
         ok = k is not None and 0 <= k <= 2
         self.result.setText("—" if k is None else (f"{k:.3f} mm" if ok else f"{k:.3f} mm (check the measurement)"))
         self.save.setEnabled(ok and k > 0)
+
+
+class TestPatternDialog(QDialog):
+    """Test plates like LaserGRBL's generators. The result opens as a G-code job: preview, bed check and the
+    laser-on prompt all apply before anything burns."""
+
+    def __init__(self, s_max: float, cfg: dict, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QTabWidget, QWidget
+        self.setWindowTitle("Test patterns")
+        self.s_max = s_max
+        self.cfg = cfg
+        lay = QVBoxLayout(self)
+        t = QLabel("TEST PATTERNS")
+        t.setProperty("role", "title")
+        lay.addWidget(t)
+        sub = QLabel("Generate a test plate. It opens as a job you can preview and check before cutting; "
+                     "labels mark at the low text power.")
+        sub.setProperty("role", "sub")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+        self.tabs = QTabWidget()
+        lay.addWidget(self.tabs)
+        last = cfg.get("testgen", {})
+
+        def ds(lo, hi, val, suf="", dec=0, step=1.0, key=None):
+            w = QDoubleSpinBox()
+            w.setRange(lo, hi)
+            w.setDecimals(dec)
+            w.setSingleStep(step)
+            w.setValue(float(last.get(key, val)) if key else val)
+            if suf:
+                w.setSuffix(suf)
+            w._key = key
+            return w
+
+        def si(lo, hi, val, key=None, suf=""):
+            w = QSpinBox()
+            w.setRange(lo, hi)
+            w.setValue(int(last.get(key, val)) if key else val)
+            if suf:
+                w.setSuffix(suf)
+            w._key = key
+            return w
+
+        self.fields = []
+        # power vs speed
+        pw = QWidget(); f = QFormLayout(pw)
+        self.pv = dict(p_min=ds(1, 100, 10, " %", key="pv_pmin"), p_max=ds(1, 100, 100, " %", key="pv_pmax"),
+                       p_cols=si(1, 20, 8, "pv_pcols"), f_min=ds(10, 20000, 500, " mm/min", key="pv_fmin"),
+                       f_max=ds(10, 20000, 3000, " mm/min", key="pv_fmax"), f_rows=si(1, 20, 5, "pv_frows"),
+                       cell=ds(3, 50, 8, " mm", 1, key="pv_cell"))
+        self.pv_mode = QComboBox()
+        self.pv_mode.addItem("Engrave (filled squares)", "fill")
+        self.pv_mode.addItem("Lines (outlined squares)", "line")
+        self.pv_mode.setCurrentIndex(0 if last.get("pv_mode", "fill") == "fill" else 1)
+        self.pv["lines_per_mm"] = ds(1, 30, 6, " lines/mm", 1, key="pv_lpmm")
+        f.addRow("Power from", self.pv["p_min"]); f.addRow("Power to", self.pv["p_max"])
+        f.addRow("Power steps (columns)", self.pv["p_cols"])
+        f.addRow("Speed from", self.pv["f_min"]); f.addRow("Speed to", self.pv["f_max"])
+        f.addRow("Speed steps (rows)", self.pv["f_rows"])
+        f.addRow("Square size", self.pv["cell"]); f.addRow("Squares", self.pv_mode)
+        f.addRow("Fill density", self.pv["lines_per_mm"])
+        self.tabs.addTab(pw, "Power vs speed")
+        # cutting test
+        cw = QWidget(); f = QFormLayout(cw)
+        self.ct = dict(power=ds(1, 100, 100, " %", key="ct_power"), f_min=ds(10, 20000, 200, " mm/min", key="ct_fmin"),
+                       f_max=ds(10, 20000, 800, " mm/min", key="ct_fmax"), f_cols=si(1, 15, 5, "ct_fcols"),
+                       passes_min=si(1, 20, 1, "ct_pmin"), passes_max=si(1, 20, 4, "ct_pmax"),
+                       size=ds(3, 50, 10, " mm", 1, key="ct_size"))
+        f.addRow("Power", self.ct["power"]); f.addRow("Speed from", self.ct["f_min"]); f.addRow("Speed to", self.ct["f_max"])
+        f.addRow("Speed steps (columns)", self.ct["f_cols"]); f.addRow("Passes from", self.ct["passes_min"])
+        f.addRow("Passes to (rows)", self.ct["passes_max"]); f.addRow("Square size", self.ct["size"])
+        self.tabs.addTab(cw, "Cutting test")
+        # shake test
+        sw = QWidget(); f = QFormLayout(sw)
+        self.sh_axis = QComboBox(); self.sh_axis.addItems(["X", "Y"])
+        self.sh_axis.setCurrentText(last.get("sh_axis", "X"))
+        self.sh = dict(length=ds(20, 2000, 200, " mm", key="sh_len"), feed=ds(100, 30000, 6000, " mm/min", key="sh_feed"),
+                       cross_power=ds(1, 100, 20, " %", key="sh_cp"), cross_speed=ds(10, 20000, 1000, " mm/min", key="sh_cs"))
+        expl = QLabel("Burns a small cross, shakes the axis back and forth with the laser off, then burns the cross "
+                      "again. If the two crosses don't line up, the axis is losing steps.")
+        expl.setWordWrap(True)
+        expl.setProperty("role", "sub")
+        f.addRow(expl)
+        f.addRow("Axis", self.sh_axis); f.addRow("Distance", self.sh["length"]); f.addRow("Shake feed", self.sh["feed"])
+        f.addRow("Cross power", self.sh["cross_power"]); f.addRow("Cross speed", self.sh["cross_speed"])
+        self.tabs.addTab(sw, "Shake test")
+        self.tabs.setCurrentIndex(int(last.get("tab", 0)))
+        # common
+        f = QFormLayout()
+        self.ox = ds(0, 2000, 10, " mm", 1, key="ox")
+        self.oy = ds(0, 2000, 10, " mm", 1, key="oy")
+        self.tp = ds(1, 100, 15, " %", key="tpow")
+        self.ts = ds(10, 20000, 1500, " mm/min", key="tspd")
+        self.title_le = QLineEdit(last.get("title", ""))
+        self.title_le.setPlaceholderText("e.g. 3 mm birch plywood")
+        f.addRow("Start at X", self.ox); f.addRow("Start at Y", self.oy)
+        f.addRow("Label power", self.tp); f.addRow("Label speed", self.ts); f.addRow("Material (label)", self.title_le)
+        lay.addLayout(f)
+        bb = QDialogButtonBox()
+        gen = bb.addButton("Generate", QDialogButtonBox.AcceptRole)
+        bb.addButton(QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        gen.setDefault(True)
+        lay.addWidget(bb)
+
+    def result_gcode(self) -> tuple[str, str]:
+        from . import testgen
+        common = dict(ox=self.ox.value(), oy=self.oy.value())
+        txt = dict(text_power=self.tp.value(), text_speed=self.ts.value())
+        title = self.title_le.text().strip()
+        tab = self.tabs.currentIndex()
+        if tab == 0:
+            kw = {k: (w.value()) for k, w in self.pv.items()}
+            kw["p_cols"], kw["f_rows"] = int(kw["p_cols"]), int(kw["f_rows"])
+            text = testgen.power_vs_speed(self.s_max, mode=self.pv_mode.currentData(), title=title, **kw, **txt, **common)
+            name = "power_vs_speed_test.nc"
+        elif tab == 1:
+            kw = {k: (w.value()) for k, w in self.ct.items()}
+            kw["f_cols"], kw["passes_min"], kw["passes_max"] = int(kw["f_cols"]), int(kw["passes_min"]), int(kw["passes_max"])
+            text = testgen.cutting_test(self.s_max, title=title, **kw, **txt, **common)
+            name = "cutting_test.nc"
+        else:
+            kw = {k: w.value() for k, w in self.sh.items()}
+            text = testgen.shake_test(self.s_max, axis=self.sh_axis.currentText(), **kw, **common)
+            name = f"shake_test_{self.sh_axis.currentText()}.nc"
+        # remember the settings
+        mem = {"tab": tab, "pv_mode": self.pv_mode.currentData(), "sh_axis": self.sh_axis.currentText(), "title": title}
+        for w in list(self.pv.values()) + list(self.ct.values()) + list(self.sh.values()) + [self.ox, self.oy, self.tp, self.ts]:
+            if getattr(w, "_key", None):
+                mem[w._key] = w.value()
+        self.cfg["testgen"] = mem
+        return text, name
+
+
+class LaserUsageDialog(QDialog):
+    """Laser-on time per machine, jobs run, and the share of the module's expected life used."""
+
+    def __init__(self, cfg: dict, machine: str, parent=None):
+        super().__init__(parent)
+        from .laser_usage import summary
+        self.cfg, self.machine = cfg, machine
+        self.setWindowTitle("Laser usage")
+        lay = QVBoxLayout(self)
+        t = QLabel("LASER USAGE")
+        t.setProperty("role", "title")
+        lay.addWidget(t)
+        u = cfg.setdefault("laser_usage", {}).setdefault(machine, {})
+        s = summary(u)
+        f = QFormLayout()
+        self.lbl_time = QLabel(s["hm"])
+        self.lbl_time.setProperty("role", "title")
+        f.addRow("Machine", QLabel(machine))
+        f.addRow("Laser on", self.lbl_time)
+        self.lbl_jobs = QLabel(f"{s['jobs_done']} finished · {s['jobs_stopped']} stopped / interrupted")
+        f.addRow("Jobs", self.lbl_jobs)
+        self.lbl_since = QLabel(s["since"])
+        f.addRow("Counting since", self.lbl_since)
+        self.life = QSpinBox()
+        self.life.setRange(0, 100000)
+        self.life.setSuffix(" h")
+        self.life.setSpecialValueText("not set")
+        self.life.setValue(int(s["life_h"]))
+        self.life.setToolTip("Expected life of the laser module (diode modules are often quoted at 5,000–10,000 h)")
+        f.addRow("Expected module life", self.life)
+        self.lbl_used = QLabel("")
+        f.addRow("Used", self.lbl_used)
+        lay.addLayout(f)
+        row = QHBoxLayout()
+        rs = QPushButton("Reset counter (new module)")
+        rs.clicked.connect(self._reset)
+        ok = QPushButton("Close")
+        ok.clicked.connect(self.accept)
+        row.addWidget(rs)
+        row.addStretch()
+        row.addWidget(ok)
+        lay.addLayout(row)
+        self.life.valueChanged.connect(self._life)
+        self._life(self.life.value())
+
+    def _life(self, v):
+        from .laser_usage import summary
+        u = self.cfg["laser_usage"][self.machine]
+        u["life_h"] = int(v)
+        s = summary(u)
+        self.lbl_used.setText("—" if s["used_pct"] is None else
+                              f"{s['used_pct']:.1f} %  ·  about {max(0.0, s['life_h'] - s['hours']):,.0f} h left")
+
+    def _reset(self):
+        if QMessageBox.question(self, "Reset", "Reset the laser-on counter for this machine?") != QMessageBox.Yes:
+            return
+        import time as _t
+        life = self.cfg["laser_usage"][self.machine].get("life_h", 0)
+        self.cfg["laser_usage"][self.machine] = {"since": _t.strftime("%Y-%m-%d"), "seconds": 0.0, "life_h": life}
+        self.lbl_time.setText("0 h 00 min")
+        self.lbl_jobs.setText("0 finished · 0 stopped / interrupted")
+        self.lbl_since.setText(self.cfg["laser_usage"][self.machine]["since"])
+        self._life(self.life.value())
+
+
+class HotkeyDialog(QDialog):
+    """Change the keyboard shortcut of any menu command (LaserGRBL's hotkey manager)."""
+
+    def __init__(self, rows: list[tuple[str, str, list[str], list[str]]], parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QKeySequenceEdit
+        self.setWindowTitle("Keyboard shortcuts")
+        self.resize(620, 640)
+        self.rows = rows
+        lay = QVBoxLayout(self)
+        t = QLabel("KEYBOARD SHORTCUTS")
+        t.setProperty("role", "title")
+        lay.addWidget(t)
+        sub = QLabel("Click a shortcut and press the new keys. Backspace clears it. "
+                     "Laser-on still always needs the goggles prompt, whatever the key.")
+        sub.setProperty("role", "sub")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+        self.table = QTableWidget(len(rows), 3)
+        self.table.setHorizontalHeaderLabels(["Menu", "Command", "Shortcut"])
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.edits = []
+        for r, (menu, name, keys, _defaults) in enumerate(rows):
+            a = QTableWidgetItem(menu); a.setFlags(Qt.ItemIsEnabled)
+            b = QTableWidgetItem(name); b.setFlags(Qt.ItemIsEnabled)
+            self.table.setItem(r, 0, a)
+            self.table.setItem(r, 1, b)
+            e = QKeySequenceEdit()
+            e.setMaximumSequenceLength(1) if hasattr(e, "setMaximumSequenceLength") else None
+            if keys:
+                e.setKeySequence(keys[0])
+            self.table.setCellWidget(r, 2, e)
+            self.edits.append(e)
+        self.table.setColumnWidth(2, 170)
+        lay.addWidget(self.table)
+        row = QHBoxLayout()
+        rd = QPushButton("Reset all to defaults")
+        rd.clicked.connect(self.reset_defaults)
+        row.addWidget(rd)
+        row.addStretch()
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self._ok)
+        bb.rejected.connect(self.reject)
+        row.addWidget(bb)
+        lay.addLayout(row)
+
+    def reset_defaults(self):
+        for e, (_m, _n, _k, defaults) in zip(self.edits, self.rows):
+            e.setKeySequence(defaults[0] if defaults else "")
+        self._defaults = True
+
+    def conflicts(self) -> list[str]:
+        seen, out = {}, []
+        for e, (_m, name, _k, _d) in zip(self.edits, self.rows):
+            k = e.keySequence().toString()
+            if k:
+                if k in seen:
+                    out.append(f"{k}: {seen[k]} and {name}")
+                seen[k] = name
+        return out
+
+    def _ok(self):
+        c = self.conflicts()
+        if c:
+            QMessageBox.warning(self, "Keyboard shortcuts", "These keys are used twice:\n\n" + "\n".join(c))
+            return
+        self.accept()
+
+    def result_hotkeys(self) -> dict:
+        out = {}
+        for e, (_m, name, _k, defaults) in zip(self.edits, self.rows):
+            k = e.keySequence().toString()
+            if (defaults[0] if defaults else "") != k:
+                out[name] = [k] if k else []
+            elif len(defaults) > 1:
+                pass                                   # unchanged: keep all default keys
+        return out

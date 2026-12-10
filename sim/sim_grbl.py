@@ -136,7 +136,10 @@ class SimGrbl:
             if s.startswith("$J="):
                 if self.state not in ("Idle", "Jog"):
                     return "error", 8
-                w = dict((m.group(1), float(m.group(2))) for m in TOKEN.finditer(s[3:]))
+                toks = [(m.group(1), float(m.group(2))) for m in TOKEN.finditer(s[3:])]
+                w = {k: v for k, v in toks if k != "G"}
+                gs = [v for k, v in toks if k == "G"]
+                w["_abs"] = 53 if 53 in gs else 90 if 90 in gs else 91
                 return "ok", ("jog", w)
             if re.match(r"^\$\d+=[-\d.]+$", s):
                 return "ok", None
@@ -258,7 +261,11 @@ class SimGrbl:
                 if len(self.planner) + (1 if self.cur else 0) >= self.PLANNER:
                     break
                 e = self._plan_end()
-                tgt = [e[0] + w.get("X", 0.0), e[1] + w.get("Y", 0.0)]
+                if w.get("_abs") == 91:
+                    tgt = [e[0] + w.get("X", 0.0), e[1] + w.get("Y", 0.0)]
+                else:                                  # G90: work coordinates, G53: machine coordinates
+                    off = (0.0, 0.0) if w["_abs"] == 53 else self.wco
+                    tgt = [w["X"] + off[0] if "X" in w else e[0], w["Y"] + off[1] if "Y" in w else e[1]]
                 self.planner.append({"start": e, "end": tgt, "feed": w.get("F", 1000.0), "laser": False,
                                      "done": 0.0, "jog": True})
                 self.state = "Jog"

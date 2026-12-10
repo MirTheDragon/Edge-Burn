@@ -223,6 +223,47 @@ class Streamer:
         self.exec_est = 0
         self.next_idx = 0
         self.acked = 0
+        # auto-cooling (like LaserGRBL): after cool_on seconds of program time, stop feeding at the next path
+        # boundary, let the machine finish, laser off (M5), wait cool_off seconds, then continue
+        self.cool_on = 0.0
+        self.cool_off = 0.0
+        self.cool_state = None                   # None | "draining" | "cooling" | "waiting"
+        self.cool_until = 0.0
+        self._cool_mark = 0.0
+        self._spindle_cmd = "M4"
+
+    # ---------------------------------------------------------------- auto-cooling
+    def _cool_due(self) -> bool:
+        if not self.cool_on or not self.cool_off or self.cool_state or not self.job:
+            return False
+        j, i = self.job, self.next_idx
+        if j.cum_t[i] - self._cool_mark < self.cool_on:
+            return False
+        # only between paths: never stop in the middle of a cut
+        return i == 0 or j.line_path[i] != j.line_path[i - 1] or j.line_path[i] < 0
+
+    def cool_resume(self):
+        """End of a cooling break: re-enable the laser mode the program was using and carry on."""
+        if self.cool_state not in ("cooling", "waiting") or self.job_state != "running":
+            return False
+        self.cool_state = None
+        self._cool_mark = self.job.cum_t[self.next_idx]
+        self.queue.append((self._spindle_cmd, None))
+        self.on_event("cooling", {"phase": "resumed"})
+        self._pump()
+        return True
+
+    def _cool_tick(self, now):
+        if self.cool_state == "draining":
+            if not self.inflight and not self.queue and self.status.get("state") == "Idle":
+                self.queue.append(("M5", None))
+                self.cool_state = "cooling"
+                self.cool_until = now + self.cool_off
+                self.on_event("cooling", {"phase": "cooling", "seconds": self.cool_off})
+                self._pump()
+        elif self.cool_state == "cooling" and now >= self.cool_until:
+            self.cool_state = "waiting"
+            self.on_event("cooling", {"phase": "done"})
 
     # ================================================================== link lifecycle
     def reset_link_state(self):
@@ -289,6 +330,9 @@ class Streamer:
         self.acked = 0
         self.exec_est = 0
         self.retries = 0
+        self.cool_state = None
+        self._cool_mark = 0.0
+        self._spindle_cmd = "M4"
         self.on_progress(0, len(job.lines))
         self.on_event("job_started", {"label": job.label, "lines": len(job.lines)})
         self._pump()
@@ -386,6 +430,7 @@ class Streamer:
         return ((x0 + u * vx - px) ** 2 + (y0 + u * vy - py) ** 2) ** 0.5 <= tol
 
     def abort(self):
+        self.cool_state = None
         was = self.job_state
         self.job = None
         self.job_state = "none"
@@ -426,8 +471,16 @@ class Streamer:
         while True:
             if not self.queue:
                 if (self.job_state == "running" and self.job and self.next_idx < len(self.job.lines)
-                        and not self.sync_wait and not self._ahead_too_far()):
-                    self.queue.append((self.job.lines[self.next_idx], self.next_idx))
+                        and not self.sync_wait and not self._ahead_too_far() and not self.cool_state):
+                    if self._cool_due():
+                        self.cool_state = "draining"
+                        self.on_event("cooling", {"phase": "draining"})
+                        break
+                    ln = self.job.lines[self.next_idx]
+                    sp = re.search(r"\bM0?([34])\b", ln)
+                    if sp:
+                        self._spindle_cmd = f"M{sp.group(1)}"
+                    self.queue.append((ln, self.next_idx))
                     self.next_idx += 1
                 else:
                     break
@@ -728,6 +781,10 @@ class Streamer:
                 self.polls.append(now)
                 self.last_poll = now
                 self.write(RT_STATUS)
+        if self.cool_state and self.job_state == "running":
+            self._cool_tick(now)
+        elif self.cool_state and self.job_state != "running":
+            self.cool_state = None
         if self.flush_stage == "flushing" and self.expect_reset and now - getattr(self, "hold_t", now) > 6:
             self.expect_reset = False
             self.flush_stage = "done"

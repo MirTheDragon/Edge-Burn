@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QSize, QRectF
@@ -23,6 +24,7 @@ from .layers import LayersPanel
 from .widgets import SlidePanel, EdgeHandle
 from .preview import PreviewBar
 from .gcode import compile_job
+from .gcode_import import load_gcode, EXTS as GC_EXTS, PRESET as GC_PRESET
 from .grbl import Grbl
 from .protocol import RT_HOLD, RT_RESUME
 from .transport import endpoint_label
@@ -74,6 +76,7 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self.align_dlg = None
         self.job = None
+        self.gcode = None                  # Imported G-code file (runs as written), or None
         self.grbl = Grbl(self.cfg)
         self.fault_dlg = None
         self._sync_tree = False
@@ -135,6 +138,8 @@ class MainWindow(QMainWindow):
         act(m, "Link test (discovery, latency, safe streaming test)…", self.link_test)
         act(m, "Set up laser WiFi (over USB)…", self.wifi_setup)
         m.addSeparator()
+        act(m, "Run from line…", self.run_from_line)
+        m.addSeparator()
         act(m, "Home ($H)", lambda: self.grbl.send("$H"))
         act(m, "Unlock ($X)", lambda: self.grbl.send("$X"))
         act(m, "Soft reset", self.grbl.soft_reset)
@@ -142,6 +147,7 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("File")
         act(m, "Open SVG…", self.open_svg, "Ctrl+O")
         act(m, "Add SVG to job…", lambda: self.open_svg(add=True))
+        act(m, "Open G-code file (.nc, .gcode…)…", self.open_gcode, "Ctrl+Shift+O")
         m.addSeparator()
         act(m, "Save as next version (cut1 → cut2)", self.save_next, "Ctrl+S")
         act(m, "Save — overwrite current file", self.save_overwrite, "Ctrl+Shift+S")
@@ -161,6 +167,8 @@ class MainWindow(QMainWindow):
         act(m, "Auto order (current mode)", self.auto_order)
         act(m, "Select all shapes", self._select_all)
         act(m, "Delete selected shapes", self.delete_selected)
+        m.addSeparator()
+        act(m, "Convert G-code to editable shapes", self.convert_gcode)
 
         m = mb.addMenu("View")
         act(m, "Fit to window", lambda: self.canvas.fit())
@@ -185,11 +193,18 @@ class MainWindow(QMainWindow):
         act(m, "Numpad jog on/off (Ctrl+5)", lambda: self.numpad.toggle())
         act(m, "Align on a cut corner…", self.align_dialog)
         act(m, "Kerf test (measure beam width)…", self.kerf_test)
+        act(m, "Test patterns (power vs speed, cutting, shake)…", self.test_patterns)
+        act(m, "Custom buttons…", self.custom_buttons)
+        act(m, "Laser usage (hours, module life)…", self.laser_usage)
+        act(m, "Keyboard shortcuts…", self.edit_hotkeys)
 
         m = mb.addMenu("?")
         logo_path = os.path.join(os.path.dirname(__file__), "assets", "logo.png").replace("\\", "/")
         act(m, "About Edge Burn", self.about)
 
+        for a in self._menu_actions():
+            a.setProperty("default_keys", [k.toString() for k in a.shortcuts()])
+        self._apply_hotkeys()
         corner = QWidget(mb)
         self._corner = corner
         cl = QHBoxLayout(corner)
@@ -565,9 +580,14 @@ class MainWindow(QMainWindow):
         self.pause_btn.setCheckable(True)
         self.pause_btn.toggled.connect(self._hold)
         self.stop_btn.clicked.connect(self.stop_job)
+        from .custom_buttons import CustomButtonBar, DEFAULTS as CB_DEFAULTS
+        self.custom_bar = CustomButtonBar(self.cfg.get("custom_buttons", CB_DEFAULTS), self._run_custom, self._custom_ctx)
+        self.custom_bar.changed.connect(self._custom_changed)
+        theme.styled(self.custom_bar, lambda: f"background: {theme.BG1}; border-top: 1px solid {theme.SEL_DARK};")
+        R.addWidget(self.custom_bar)
         tbw = QWidget()
         tbw.setLayout(tb)
-        theme.styled(tbw, lambda: f"background: {theme.BG1}; border-top: 1px solid {theme.SEL_DARK};")
+        theme.styled(tbw, lambda: f"background: {theme.BG1}; border-top: 1px solid {theme.LINE};")
         R.addWidget(tbw)
         h.addWidget(right, 1)
         # right: layers
@@ -630,7 +650,10 @@ class MainWindow(QMainWindow):
 
     # =================================================================== shapes
     def preset_map(self) -> dict[str, Preset]:
-        return {p.name: p for p in self.presets}
+        pm = {p.name: p for p in self.presets}
+        if any(s.preset == GC_PRESET for s in self.shapes):
+            pm.setdefault(GC_PRESET, Preset(GC_PRESET, mode="line", color="#f2f2f5", priority=50))
+        return pm
 
     def _refresh_presets_combo(self):
         cur = self.preset_cb.currentText()
@@ -649,6 +672,7 @@ class MainWindow(QMainWindow):
         sel = set(keep_sel if keep_sel is not None else self.canvas.selected_ids())
         self.doc.sync([s.id for s in self.shapes])
         self._update_colors()
+        self.canvas.no_move = self.gcode is not None
         self.canvas.doc = self.doc
         self.canvas.set_shapes(self.shapes, pm)
         self.canvas.select_ids(sel)
@@ -750,8 +774,11 @@ class MainWindow(QMainWindow):
         return [s for s in self.shapes if self.doc.visible(s.id, s.visible)]
 
     def _recompile(self):
-        self.job = compile_job(self.visible_shapes(), self.preset_map(), int(self.profile["s_max"]),
-                               float(self.profile.get("rapid", 3000)), repeat=self.repeat_sb.value())
+        if self.gcode is not None:                 # a G-code file runs exactly as written
+            self.job = self.gcode.job
+        else:
+            self.job = compile_job(self.visible_shapes(), self.preset_map(), int(self.profile["s_max"]),
+                                   float(self.profile.get("rapid", 3000)), repeat=self.repeat_sb.value())
         self.canvas.preview_paths = self.job.preview
         self.canvas.set_out_of_bed(self.job.out_of_bed(float(self.profile["bed_w"]), float(self.profile["bed_h"])))
         if not self._stream_running:
@@ -773,7 +800,8 @@ class MainWindow(QMainWindow):
 
     def _update_issues(self):
         self.issue_list.clear()
-        issues = diagnose(self.visible_shapes(), self.cfg["join_tol"])
+        # G-code files: open paths and hatch lines are normal there, and nothing can be repaired anyway
+        issues = [] if self.gcode is not None else diagnose(self.visible_shapes(), self.cfg["join_tol"])
         for iss in issues:
             it = QListWidgetItem(("⚠ " if iss.kind in ("open", "duplicate") else "• ") + iss.text)
             it.setData(Qt.UserRole, iss.shape_id)
@@ -871,6 +899,8 @@ class MainWindow(QMainWindow):
         self._rebuild(keep_sel=self._shape_ids(nodes))
 
     def set_style(self, ids, preset_name):
+        if not self._gcode_edit_ok('change a style'):
+            return
         by = {s.id: s for s in self.shapes}
         for i in ids:
             if i in by:
@@ -885,6 +915,8 @@ class MainWindow(QMainWindow):
         self._canvas_sel_changed(ids)
 
     def order_selected(self, where):
+        if not self._gcode_edit_ok('change the cut order'):
+            return
         ids = set(self.canvas.selected_ids())
         if not ids:
             return
@@ -898,6 +930,8 @@ class MainWindow(QMainWindow):
             self.move_sel(-1 if where == "earlier" else 1)
 
     def set_flag(self, source, flag, value):
+        if flag == "visible" and not self._gcode_edit_ok("hide or show parts of it"):
+            return
         nodes = self._nodes(source)
         by = {s.id: s for s in self.shapes}
         for n in nodes:
@@ -933,6 +967,12 @@ class MainWindow(QMainWindow):
             m.addSeparator()
             m.addAction("Fit view\tF", self.canvas.fit)
             m.addAction("Preview cut\tP", lambda: self.preview_btn.setChecked(True))
+            cp = getattr(self.canvas, "context_scene", None)
+            if cp is not None:
+                m.addSeparator()
+                mv = m.addAction(f"Move laser here (laser off)  X{cp.x():.1f} Y{cp.y():.1f}",
+                                 lambda: self.move_laser_to(cp.x(), cp.y()))
+                mv.setEnabled(self.grbl.is_open() and self.grbl.st.job is None)
             m.exec(gpos)
             return
         by = {s.id: s for s in self.shapes}
@@ -975,6 +1015,11 @@ class MainWindow(QMainWindow):
         m.addAction("Show" if hidden else "Hide", lambda: self.set_flag(source, "visible", hidden))
         m.addAction("Unlock" if locked else "Lock", lambda: self.set_flag(source, "locked", not locked))
         m.addSeparator()
+        if len(ids) >= 1:
+            first = next((s.id for s in self.shapes if s.id in set(ids)), ids[0])
+            rf = m.addAction("Run from here (start at this object)…", lambda: self.run_from_object(first))
+            rf.setEnabled(self.grbl.is_open() and self.grbl.st.job is None)
+            m.addSeparator()
         m.addAction("Delete\tDel", self.layers.delete if source == "tree" else self.delete_selected)
         m.exec(gpos)
 
@@ -1011,6 +1056,8 @@ class MainWindow(QMainWindow):
         self._rebuild()
 
     def auto_order(self):
+        if not self._gcode_edit_ok('change the cut order'):
+            return
         mode = self.order_cb.currentData()
         vis = self.visible_shapes()
         hidden = [s for s in self.shapes if s not in vis]
@@ -1027,6 +1074,8 @@ class MainWindow(QMainWindow):
         save_app(self.cfg)
 
     def repair_all(self):
+        if not self._gcode_edit_ok('repair paths'):
+            return
         before = len(self.shapes)
         self.shapes, msgs = repair(self.shapes, self.cfg["join_tol"])
         for m in msgs:
@@ -1041,6 +1090,8 @@ class MainWindow(QMainWindow):
                                      f"{left} open path(s) remain", 6000)
 
     def join_selected(self):
+        if not self._gcode_edit_ok('join shapes'):
+            return
         sel = self.selected_shapes()
         if len(sel) < 2:
             self.log("Join: select two or more shapes", "info")
@@ -1058,6 +1109,8 @@ class MainWindow(QMainWindow):
         self._rebuild(keep_sel=[merged.id])
 
     def delete_selected(self):
+        if not self._gcode_edit_ok('delete objects'):
+            return
         ids = set(self.canvas.selected_ids())
         if ids:
             self.shapes = [s for s in self.shapes if s.id not in ids]
@@ -1073,6 +1126,9 @@ class MainWindow(QMainWindow):
             self.load_svg(fn, add=add, confirmed=True)
 
     def open_from_explorer(self, path):
+        if path.lower().endswith(GC_EXTS):
+            self.load_gcode_file(path)
+            return
         if path.lower().endswith((".eburn", ".ecut")):
             if self._confirm_discard():
                 self._open_project_file(path)
@@ -1082,6 +1138,10 @@ class MainWindow(QMainWindow):
     def load_svg(self, fn, add=False, confirmed=False):
         if not add and not confirmed and not self._confirm_discard():
             return
+        if add and not self._gcode_edit_ok("add an SVG to it"):
+            return
+        if not add:
+            self.gcode = None
         try:
             shapes, notes, doc = import_svg(fn)
         except Exception as e:
@@ -1127,6 +1187,111 @@ class MainWindow(QMainWindow):
         opens = sum(s.open_count() for s in shapes)
         if opens:
             self.statusBar().showMessage(f"{opens} open path(s) found — see Issues, or Edit ▸ Repair", 8000)
+
+    # ---------------------------------------------------------------- G-code files
+    def open_gcode(self):
+        if not self._confirm_discard():
+            return
+        fn, _ = QFileDialog.getOpenFileName(self, "Open G-code file", self.cfg.get("last_dir", ""),
+                                            "G-code (*.nc *.gcode *.gc *.ngc *.tap *.cnc);;All files (*)")
+        if fn:
+            self.load_gcode_file(fn, confirmed=True)
+
+    def load_gcode_file(self, fn, confirmed=False):
+        """Open a G-code file from LaserGRBL, LightBurn, Inkscape… It runs exactly as written (arcs become short
+        straight moves, everything in absolute mm); each burn shows as a locked object, layered by power/feed."""
+        if not confirmed and not self._confirm_discard():
+            return
+        try:
+            imp = load_gcode(fn, float(self.profile.get("rapid", 3000)))
+        except OSError as e:
+            QMessageBox.critical(self, "Open failed", str(e))
+            return
+        self._show_gcode(imp, fn)
+
+    def load_gcode_text(self, text: str, name: str):
+        """Open generated G-code (test patterns) as an unsaved G-code job."""
+        if not self._confirm_discard():
+            return False
+        from .gcode_import import parse_gcode
+        imp = parse_gcode(text, name, float(self.profile.get("rapid", 3000)))
+        self._show_gcode(imp, None, name)
+        return True
+
+    def test_patterns(self):
+        from .dialogs import TestPatternDialog
+        d = TestPatternDialog(float(self.profile.get("s_max", 1000)), self.cfg, self)
+        if d.exec():
+            text, name = d.result_gcode()
+            save_app(self.cfg)
+            if self.load_gcode_text(text, name):
+                self.preview_btn.setChecked(True)
+
+    def _show_gcode(self, imp, fn, name=None):
+        self.gcode = imp
+        self.shapes, self.doc = imp.shapes, imp.doc
+        if fn:
+            self._set_current(fn, dirty=False)
+            self.filename = fn
+            self.cfg["last_dir"] = os.path.dirname(fn)
+            save_app(self.cfg)
+        else:
+            self._set_current("", dirty=False)
+            self.file_le.setText(f"{name} (generated — Export G-code to keep it)")
+            fn = name
+        self.log(f"Opened G-code {os.path.basename(fn)}: {len(imp.shapes)} burn path(s), "
+                 f"{len(imp.job.lines)} lines — runs exactly as written", "info")
+        smax = float(self.profile.get("s_max", 1000))
+        if imp.s_max_seen > smax:
+            self.log(f"the file uses S up to {imp.s_max_seen:g} but this machine's max is S{smax:g} "
+                     f"($30) — GRBL clamps it to full power", "err")
+        for n in imp.notes:
+            self.log(n, "err")
+        self._rebuild(keep_sel=[])
+        self.canvas.fit()
+        self.statusBar().showMessage("G-code file: runs as written. Objects can be selected but not moved — "
+                                     "Edit ▸ Convert G-code to editable shapes to change it.", 8000)
+
+    def _gcode_edit_ok(self, what: str) -> bool:
+        """In G-code mode the file runs as written, so edits need converting it to shapes first."""
+        if self.gcode is None:
+            return True
+        r = QMessageBox.question(
+            self, "G-code file",
+            f"{os.path.basename(self.current_file) or 'This file'} is a G-code file and runs exactly as written.\n\n"
+            f"To {what}, convert it to editable shapes: each power / feed setting becomes a style "
+            f"(line mode, one pass).\n\nConvert now?")
+        if r != QMessageBox.Yes:
+            return False
+        self.convert_gcode()
+        return True
+
+    def convert_gcode(self):
+        if self.gcode is None:
+            return
+        imp = self.gcode
+        keep = self.canvas.selected_ids()
+        smax = float(self.profile.get("s_max", 1000)) or 1000.0
+        pal = list(theme.GROUPS)
+        names = {}
+        for k, (gid, (sv, fv)) in enumerate(imp.settings.items()):
+            name = f"G-code S{sv:g} F{fv:g}"
+            names[gid] = name
+            if name not in self.preset_map() or name == GC_PRESET:
+                self.presets.append(Preset(name, mode="line", power=round(min(100.0, sv / smax * 100.0), 1),
+                                           speed=fv, passes=1, color=pal[k % len(pal)] if pal else "#f2f2f5"))
+        for s in self.shapes:
+            g = self.doc.nearest_group(s.id)
+            s.preset = names.get(g, s.preset)
+        self.profile["presets"] = [asdict(p) for p in self.presets]
+        save_app(self.cfg)
+        self._refresh_presets_combo()
+        self.gcode = None
+        base = os.path.splitext(os.path.basename(self.current_file))[0] if self.current_file else "gcode"
+        self._set_current("", dirty=True)
+        self.file_le.setText(f"{base} (converted, unsaved)")
+        self.log(f"converted to {len(self.shapes)} editable shape(s), {len(names)} new style(s)", "info")
+        self._rebuild(keep_sel=keep)
 
     # ---------------------------------------------------------------- current file / dirty / save
     def _set_current(self, path, dirty=False):
@@ -1182,6 +1347,8 @@ class MainWindow(QMainWindow):
         return True
 
     def save_next(self) -> bool:
+        if self.gcode is not None and not self._gcode_edit_ok("save it as an editable layout (SVG)"):
+            return False
         if not self.shapes:
             return False
         if not self.current_file:
@@ -1189,6 +1356,8 @@ class MainWindow(QMainWindow):
         return self._save_to(next_name(self.current_file))
 
     def save_overwrite(self) -> bool:
+        if self.gcode is not None and not self._gcode_edit_ok("save it as an editable layout (SVG)"):
+            return False
         if not self.current_file:
             return self.save_as()
         if QMessageBox.question(self, "Overwrite",
@@ -1199,6 +1368,8 @@ class MainWindow(QMainWindow):
         return self._save_to(self.current_file)
 
     def save_as(self) -> bool:
+        if self.gcode is not None and not self._gcode_edit_ok("save it as an editable layout (SVG)"):
+            return False
         start = self.explorer.folder or self.cfg.get("last_dir", "")
         fn, _ = QFileDialog.getSaveFileName(self, "Save layout", os.path.join(start, "cut1.svg"), "SVG (*.svg)")
         if not fn:
@@ -1233,6 +1404,8 @@ class MainWindow(QMainWindow):
         save_app(self.cfg)
 
     def save_project(self):
+        if not self._gcode_edit_ok("save it as a project"):
+            return
         fn, _ = QFileDialog.getSaveFileName(self, "Save project", self.cfg.get("last_dir", ""),
                                             "Edge Burn project (*.eburn *.ecut)")
         if fn:
@@ -1250,6 +1423,7 @@ class MainWindow(QMainWindow):
             self._open_project_file(fn)
 
     def _open_project_file(self, fn):
+        self.gcode = None
         self.shapes, self.doc = load_project(fn)
         self._set_current(fn, dirty=False)
         self._rebuild(keep_sel=[])
@@ -1257,6 +1431,12 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- layers
     def _layers_changed(self, kind):
+        if self.gcode is not None and kind in ("delete", "visibility", "preset"):
+            what = {"delete": "delete objects", "visibility": "hide or show parts of it", "preset": "change a style"}[kind]
+            if not self._gcode_edit_ok(what):
+                fn = self.current_file
+                self.load_gcode_file(fn, confirmed=True)      # undo: the file runs as written
+                return
         if kind == "delete":
             gone = set(getattr(self.layers, "removed", []))
             self.shapes = [s for s in self.shapes if s.id not in gone]
@@ -1399,6 +1579,8 @@ class MainWindow(QMainWindow):
             self.log(f"kerf for '{d.preset.currentText()}' set to {k:.3f} mm", "info")
 
     def _add_kerf_square(self, size: float, preset: str):
+        if not self._gcode_edit_ok('add a test square'):
+            return
         """A test square on a free spot of the bed (right of the current job, or the front-left corner)."""
         bw, bh = float(self.profile["bed_w"]), float(self.profile["bed_h"])
         boxes = [s.bbox() for s in self.visible_shapes() if s.bbox()]
@@ -1512,8 +1694,40 @@ class MainWindow(QMainWindow):
         else:
             self.grbl.connect_to(ep)
 
+    # ---------------------------------------------------------------- custom buttons
+    def _run_custom(self, lines: list[str]) -> bool:
+        """Run a custom button's lines through the normal send path (laser-on prompt, job lock-out)."""
+        if not self.grbl.is_open():
+            self.statusBar().showMessage("Connect to the laser first", 3000)
+            return False
+        for ln in lines:
+            if not self.grbl.send(ln):
+                return False
+        return True
+
+    def _custom_ctx(self) -> dict:
+        w = getattr(self, "_dro_last", ((0, 0, 0), (0, 0, 0)))[0]
+        bw, bh = float(self.profile["bed_w"]), float(self.profile["bed_h"])
+        return {"bed_w": bw, "bed_h": bh, "cx": bw / 2, "cy": bh / 2, "x": round(w[0], 3), "y": round(w[1], 3),
+                "f": self.jog_feed.value()}
+
+    def _custom_changed(self, buttons):
+        self.cfg["custom_buttons"] = buttons
+        save_app(self.cfg)
+
+    def custom_buttons(self):
+        from .custom_buttons import CustomButtonsManager
+        d = CustomButtonsManager(self.custom_bar.buttons, self)
+        if d.exec():
+            self.custom_bar.set_buttons(d.buttons)
+            self._custom_changed(d.buttons)
+
     def _set_connected(self, on, label):
         self.conn_btn.setText("Disconnect" if on or self.grbl.reconnecting else "Connect")
+        self.custom_bar.update_state(on, False)
+        if on != getattr(self, "_was_connected", False):
+            self._was_connected = on
+            self._sound("connect" if on else "disconnect")
         for b in self.machine_btns + [self.run_btn, self.run2, self.pause_btn, self.stop_btn]:
             b.setEnabled(on)
         self.cmd.setEnabled(on)
@@ -1568,6 +1782,7 @@ class MainWindow(QMainWindow):
 
     def _on_status(self, st):
         self.sb_state.setText(f"Status: {st['state']}")
+        self.custom_bar.update_state(True, st["state"] == "Idle" and self.grbl.st.job is None)
         col = theme.RED_HOT if st["state"].startswith(("Alarm", "Door")) else theme.TEXT
         self.sb_state.setStyleSheet(f"color: {col};")
         self._set_dro(st["wpos"], st["mpos"])
@@ -1671,6 +1886,8 @@ class MainWindow(QMainWindow):
         return moves
 
     def move_onto_bed(self, moves: dict[str, tuple[float, float]]):
+        if not self._gcode_edit_ok('move it onto the bed'):
+            return
         by_id = {s.id: s for s in self.shapes}
         for sid, (dx, dy) in moves.items():
             s = by_id.get(sid)
@@ -1717,7 +1934,9 @@ class MainWindow(QMainWindow):
         for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)):
             self.grbl.send(f"G90 G1 X{x:.3f} Y{y:.3f} F{max(f, 1000)}")
 
-    def run_job(self):
+    def run_job(self, start_line: int | None = None, start_label: str = ""):
+        """Run the job; start_line (a line of the comment-free program) starts part-way, like LaserGRBL's
+        "run from position": the laser travels there dark, restores power/feed and carries on."""
         if not self.grbl.is_open():
             return
         if self.grbl.job_running or self.grbl.st.job_state == "fault":
@@ -1735,10 +1954,22 @@ class MainWindow(QMainWindow):
         if not self._bed_check("run"):
             return
         prog = self.job.program()
+        if start_line is not None:
+            prog, pid = prog.resume_from_line(start_line)
+            if pid is None:
+                QMessageBox.information(self, "Run from here", "Nothing left to burn after that point.")
+                return
         pm = self.preset_map()
-        opens = [s.name for s in self.shapes if s.open_count() and pm[s.preset].mode != "skip"]
-        used = sorted({s.preset for s in self.shapes if pm[s.preset].mode != "skip"})
-        summary = "\n".join(f"  {n}: {pm[n].power:g}%  F{pm[n].speed:g}  ×{pm[n].passes}" for n in used)
+        opens = [] if self.gcode is not None else \
+            [s.name for s in self.shapes if s.open_count() and pm[s.preset].mode != "skip"]
+        if self.gcode is not None:
+            summary = "  G-code file, runs as written:\n" + "\n".join(
+                f"  {self.doc.groups[g].name}" for g in self.doc.children.get(None, []) if g in self.doc.groups)
+        else:
+            used = sorted({s.preset for s in self.shapes if pm[s.preset].mode != "skip"})
+            summary = "\n".join(f"  {n}: {pm[n].power:g}%  F{pm[n].speed:g}  ×{pm[n].passes}" for n in used)
+        if start_label:
+            summary = f"  ▶ starting from {start_label}\n" + summary
         warn = f"\n\n⚠ {len(opens)} shape(s) have open paths." if opens else ""
         if self.canvas.out_ids:
             warn += f"\n⚠ {len(self.canvas.out_ids)} object(s) go outside the bed (you chose Continue)."
@@ -1752,8 +1983,49 @@ class MainWindow(QMainWindow):
         self.feed_sl.setValue(100)
         if not self.grbl.run_job(prog, detail):          # asks for arming (goggles dialog) first
             return
+        from .laser_usage import burn_seconds
+        self._usage_run = {"burn_s": burn_seconds(prog.lines), "lines": len(prog.lines), "machine": self.profile["name"]}
+        self._last_progress = (0, len(prog.lines))
         self.pause_btn.setChecked(False)
         self._stream_run_start(prog)
+
+    def _prog_index(self, job_line: int) -> int:
+        """Line number in the job text (1-based, as exported) → index in the comment-free program."""
+        k = 0
+        for ln in self.job.lines[:max(job_line - 1, 0)]:
+            if ln.split(";")[0].strip():
+                k += 1
+        return k
+
+    def run_from_line(self):
+        from PySide6.QtWidgets import QInputDialog
+        self._recompile()
+        n = len(self.job.lines)
+        v, ok = QInputDialog.getInt(self, "Run from line", f"Start at line (1–{n}) of the G-code\n"
+                                    f"(the numbering of Export G-code / the console stream):", 1, 1, n)
+        if ok:
+            self.run_job(self._prog_index(v), f"line {v}")
+
+    def run_from_object(self, sid: str):
+        self._recompile()
+        prog = self.job.program()
+        job = self.job
+        for i, p in enumerate(job.paths):              # job.paths and prog.paths are the same paths, in order
+            si = job.line_si[p.start_line] if p.start_line < len(job.line_si) else -1
+            if 0 <= si < len(job.shape_ids) and job.shape_ids[si] == sid:
+                name = next((s.name for s in self.shapes if s.id == sid), "object")
+                self.run_job(prog.paths[i].start_line, f"'{name}'")
+                return
+        self.statusBar().showMessage("That object isn't in the job (hidden, or style set to skip)", 4000)
+
+    def move_laser_to(self, x: float, y: float):
+        """Jog to a point on the canvas, laser off (LaserGRBL's click-and-jog)."""
+        if not self.grbl.is_open() or self.grbl.st.job is not None:
+            return
+        bw, bh = float(self.profile["bed_w"]), float(self.profile["bed_h"])
+        x, y = min(max(x, 0.0), bw), min(max(y, 0.0), bh)
+        self.grbl.send(f"$J=G90 G21 X{x:.3f} Y{y:.3f} F{self.jog_feed.value()}")
+        self.statusBar().showMessage(f"Moving to X{x:.1f} Y{y:.1f} (laser off)", 3000)
 
     def _hold(self, on):
         if not self.grbl.realtime(RT_HOLD if on else RT_RESUME):
@@ -1781,6 +2053,7 @@ class MainWindow(QMainWindow):
     def _on_progress(self, a, t):
         self.prog.setMaximum(max(t, 1))
         self.prog.setValue(a)
+        self._last_progress = (a, t)
 
     # ------------------------------------------------------------------ G-code stream view
     def _stream_preview(self, k: int):
@@ -1838,6 +2111,60 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Job complete" if ok else "Job stopped", 8000)
         if ok:
             self.prog.setValue(self.prog.maximum())
+        self._count_usage(ok)
+        if ok:
+            self._sound("done")
+
+    def _count_usage(self, completed: bool):
+        """Add the laser-on time of the job that just ended (all of it, or the part that ran)."""
+        from .laser_usage import record
+        run = getattr(self, "_usage_run", None)
+        if not run:
+            return
+        a, t = getattr(self, "_last_progress", (0, 1))
+        frac = 1.0 if completed else (min(1.0, a / t) if t else 0.0)
+        record(self.cfg, run["machine"], run["burn_s"] * frac, completed)
+        save_app(self.cfg)
+        self._usage_run = None
+
+    def _sound(self, name: str):
+        from .sounds import play
+        play(name, bool(self.cfg.get("sounds", True)))
+
+    # ---------------------------------------------------------------- keyboard shortcuts
+    def _menu_actions(self):
+        out = []
+        for top in self.menuBar().actions():
+            menu = top.menu()
+            if not menu:
+                continue
+            for a in menu.actions():
+                if not a.isSeparator() and a.text() and not a.menu():
+                    a.setProperty("menu_name", top.text())
+                    out.append(a)
+        return out
+
+    def _apply_hotkeys(self):
+        saved = self.cfg.get("hotkeys", {})
+        for a in self._menu_actions():
+            name = a.text().split("\t")[0]
+            keys = saved.get(name, a.property("default_keys") or [])
+            a.setShortcuts([QKeySequence(k) for k in keys if k])
+
+    def edit_hotkeys(self):
+        from .dialogs import HotkeyDialog
+        acts = self._menu_actions()
+        d = HotkeyDialog([(a.property("menu_name"), a.text().split("\t")[0],
+                           [k.toString() for k in a.shortcuts()], a.property("default_keys") or []) for a in acts], self)
+        if d.exec():
+            self.cfg["hotkeys"] = d.result_hotkeys()
+            save_app(self.cfg)
+            self._apply_hotkeys()
+
+    def laser_usage(self):
+        from .dialogs import LaserUsageDialog
+        LaserUsageDialog(self.cfg, self.profile["name"], self).exec()
+        save_app(self.cfg)
 
     # =================================================================== console
     def log(self, text, kind="info"):
@@ -1883,6 +2210,15 @@ class MainWindow(QMainWindow):
         return d.exec() == QDialog.Accepted
 
     def _safety_event(self, kind, d):
+        if kind == "resumed" and self.grbl.st.job is not None:      # count the resumed part of the job too
+            from .laser_usage import burn_seconds
+            self._usage_run = {"burn_s": burn_seconds(self.grbl.st.job.lines), "lines": len(self.grbl.st.job.lines),
+                               "machine": self.profile["name"]}
+            self._last_progress = (0, len(self.grbl.st.job.lines))
+        if kind in ("fault", "watchdog"):
+            self._sound("error")
+            if kind == "fault":
+                self._count_usage(False)
         if kind == "watchdog":
             self.pause_btn.setChecked(False)
             QMessageBox.critical(self, "Watchdog stopped the laser",
@@ -1891,6 +2227,35 @@ class MainWindow(QMainWindow):
                                  "resume from the fault panel.")
         elif kind == "laser_forced_off":
             self.statusBar().showMessage("Laser was on with no job running — switched off", 8000)
+        elif kind == "cooling":
+            ph = d.get("phase")
+            if ph == "cooling":
+                self._cool_end = time.monotonic() + float(d.get("seconds", 0))
+                if not hasattr(self, "_cool_timer"):
+                    self._cool_timer = QTimer(self, interval=500)
+                    self._cool_timer.timeout.connect(self._cool_countdown)
+                self._cool_timer.start()
+            elif ph == "waiting":
+                self.pause_btn.blockSignals(True)
+                self.pause_btn.setChecked(True)
+                self.pause_btn.setText("▶ RESUME")
+                self.pause_btn.blockSignals(False)
+                self.statusBar().showMessage("Cooling break over — press RESUME to continue", 0)
+            elif ph == "resumed":
+                if hasattr(self, "_cool_timer"):
+                    self._cool_timer.stop()
+                self.pause_btn.blockSignals(True)
+                self.pause_btn.setChecked(False)
+                self.pause_btn.setText("❚❚ HOLD")
+                self.pause_btn.blockSignals(False)
+                self.statusBar().clearMessage()
+
+    def _cool_countdown(self):
+        left = max(0, int(round(self._cool_end - time.monotonic())))
+        if self.grbl.st.cool_state != "cooling":
+            self._cool_timer.stop()
+            return
+        self.statusBar().showMessage(f"Cooling break: laser off, continuing in {left // 60}:{left % 60:02d}", 1000)
 
     def closeEvent(self, e):
         if self.grbl.job_running:

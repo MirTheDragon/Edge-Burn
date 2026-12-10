@@ -243,6 +243,11 @@ class Grbl(QObject):
         if b == RT_HOLD and self.st.job_state == "running":
             self.held = True
             self.disarm("job held")
+        elif b == RT_RESUME and self.st.cool_state == "waiting":
+            if not self._ensure_armed("continue", "Continue the job after the cooling break"):
+                return False
+            self.st.cool_resume()
+            return True
         elif b == RT_RESUME and self.held:
             # continuing switches the laser back on: confirm again (the lid may have been opened)
             if not self._ensure_armed("continue", "Continue the job after HOLD"):
@@ -342,6 +347,8 @@ class Grbl(QObject):
         if program_fires(program.lines) and not self._ensure_armed("run", detail):
             return False
         self.held = False
+        self.st.cool_on = float(self.cfg.get("cool_on_min", 0) or 0) * 60.0 if self.cfg.get("cool_enabled") else 0.0
+        self.st.cool_off = float(self.cfg.get("cool_off_s", 60) or 0)
         self.st.start(program)
         self.sleep.set(True)
         self._write_journal()
@@ -421,7 +428,29 @@ class Grbl(QObject):
                     self.retry.start()
         elif kind == "homed":
             self.homing = False
+        elif kind == "cooling":
+            ph = d.get("phase")
+            if ph == "cooling":
+                self.log.emit(f"cooling break: laser off for {d.get('seconds', 0):g} s", "info")
+                if self.cfg.get("cool_ask", True):
+                    self.disarm("cooling break")
+            elif ph == "done":
+                if not self.cfg.get("cool_ask", True):
+                    self.st.cool_resume()          # automatic: the job's own arming still covers it
+                else:
+                    QTimer.singleShot(0, self._cool_continue)
+            elif ph == "resumed":
+                self.log.emit("cooling break over — continuing", "info")
         self.event.emit(kind, d)
+
+    def _cool_continue(self):
+        if self.st.cool_state != "waiting":
+            return
+        if self._ensure_armed("continue", "Continue the job after the cooling break"):
+            self.st.cool_resume()
+        else:
+            self.log.emit("cooling break: waiting — press RESUME to continue", "info")
+            self.event.emit("cooling", {"phase": "waiting"})
 
     def _on_settings(self, d: dict):
         self.settings_read.emit(d)

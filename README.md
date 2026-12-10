@@ -34,6 +34,9 @@ burns**, and around **not losing a plate** when something goes wrong mid-cut:
   exact point it stopped**, with the laser off on the way there.
 - **Find the laser automatically:** over USB or WiFi, including a network-wide "Discover lasers" scan and one-click
   WiFi setup for ESP32 laser boards.
+- **Everything LaserGRBL does for vector work:** open and run existing G-code files, power-vs-speed and cutting test
+  plates, custom G-code buttons, run from a chosen point, auto-cooling breaks, a laser-hours counter, $$ import /
+  export, sounds and your own keyboard shortcuts.
 
 It's a native Windows program (its own window, no browser) and comes as a single-file installer.
 
@@ -41,7 +44,8 @@ It's a native Windows program (its own window, no browser) and comes as a single
 
 ## Contents
 - [Features](#features): [laser safety](#laser-safety-arm-before-burn-watchdogs-if-anything-fails) ·
-  [themes](#two-themes-night-and-studio)
+  [themes](#two-themes-night-and-studio) · [G-code files](#open-and-run-g-code-files) · [test patterns](#test-patterns) ·
+  [custom buttons](#custom-buttons) · [run from a point](#run-from-a-chosen-point) · [auto-cooling](#auto-cooling)
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Connecting your laser](#connecting-your-laser)
@@ -165,6 +169,64 @@ the PRESET column. **View → Colour by layer / group** switches back to colouri
 
 ![Edge Burn in the Studio theme](docs/img/studio.png)
 
+### Open and run G-code files
+File ▸ **Open G-code file** (or click a `.nc` / `.gcode` card in the Files tab) opens files from LaserGRBL, LightBurn,
+Inkscape and others. The file runs exactly as written, and gets everything a job built in Edge Burn gets: the cut
+preview, the rolling stream, the bed check, the laser-on prompt, the watchdogs, and resume after a dropout.
+
+- On loading, the file is put into one consistent form: absolute millimetres, an explicit G0 / G1 on every move, and
+  arcs (G2 / G3, I/J or R) turned into short straight moves within 0.005 mm. Inch (G20) and relative (G91) files
+  are converted, `$` commands are dropped, and anything that changes coordinates (G92, G28…) is flagged.
+- Each continuous burn shows on the canvas as an object, in a layer per power and feed. Hatch lines with the same
+  setting form one fill object. Objects can be selected but not moved, because the file runs as written.
+- To change a G-code file, **Edit ▸ Convert G-code to editable shapes** turns it into a normal layout: each power /
+  feed becomes a style. Editing commands offer the conversion when you need it.
+
+### Test patterns
+Tools ▸ **Test patterns** makes the same test plates as LaserGRBL. Each opens as a G-code job, so it goes through the
+preview, bed check and laser-on prompt before anything burns. Labels are drawn in a single-stroke font at a low
+power, and the material name you type is burned in too.
+
+- **Power vs speed:** a grid of squares, power across and speed up, engraved or outlined.
+- **Cutting test:** squares at one power, speed across and number of passes up. The fastest square that drops out
+  is your cut setting.
+- **Shake test:** burns a cross, shakes one axis hard with the laser off, then burns the cross again. If the two
+  crosses don't line up, the axis is losing steps.
+
+![A power vs speed test plate in the Studio theme](docs/img/test_pattern.png)
+
+### Custom buttons
+A strip of your own one-click G-code buttons sits above the machine toolbar: plain buttons, or two-state buttons
+with ON and OFF code (air assist M8 / M9 comes set up). Each can be enabled always, when connected, or only when the
+machine is idle. Placeholders `{cx} {cy}` (bed centre), `{bed_w} {bed_h}`, `{x} {y}` (current position) and `{f}`
+(jog feed) are filled in. Right-click a button to edit, remove or move it; Tools ▸ **Custom buttons** imports and
+exports them. Every line goes through the normal send path, so a button that can switch the laser on gets the
+laser-on prompt, and is refused while a job runs.
+
+### Run from a chosen point
+- Right-click an object ▸ **Run from here** starts the job at that object.
+- Grbl ▸ **Run from line** starts at a line of the G-code, numbered as in Export G-code and the console stream.
+
+The laser travels there with the beam off, power and feed are restored, and the job carries on. The laser-on prompt
+shows where it will start.
+
+### Move the laser by clicking
+Right-click an empty spot on the canvas ▸ **Move laser here** jogs the head there with the laser off, kept inside the
+bed. It's available when connected and no job is running.
+
+### Auto-cooling
+Tools ▸ Connection & app settings ▸ **Auto-cooling** gives a diode a break during long jobs: after a set time of
+burning (10 min by default) the job stops at the next gap between paths (never mid-cut), switches the laser off
+(M5) and waits (60 s by default). The status bar counts down. After the break it either asks with the laser-on
+prompt (the default; if you aren't there it waits, and RESUME continues) or carries on automatically.
+
+### Laser usage and sounds
+- Tools ▸ **Laser usage** counts laser-on time per machine (finished jobs fully, stopped or interrupted ones for
+  the part that ran), the number of jobs, and, given the module's expected life, how much is used. **Reset** when
+  you fit a new module.
+- Sounds play when a job finishes, fails or is stopped by a watchdog, and when the laser connects or disconnects.
+  They can be turned off in Tools ▸ Connection & app settings.
+
 ### And the rest
 - **Project explorer:** every SVG in a folder (local or network drive) as a card with a preview. Pinned and
   recent folders work like Windows Quick Access. **Save as next** turns `cut3` into `cut4`.
@@ -173,6 +235,10 @@ the PRESET column. **View → Colour by layer / group** switches back to colouri
 - **Numpad jog:** Ctrl+5 turns the numpad into a jog pad. Tap for a step, hold to move.
 - **Align on a cut corner:** re-reference the position exactly from something already cut, without relying on homing
   switches.
+- **GRBL configuration ($$):** read, edit and write the controller settings; **Export** saves them to a text file and
+  **Import** loads a file into the table, showing what differs, before you write.
+- **Keyboard shortcuts:** Tools ▸ Keyboard shortcuts changes the key of any menu command (keys used twice are
+  caught), and **Reset all** restores the defaults.
 - **Frame**, **Export G-code**, a G-code console, and a red/black interface with sliding panels.
 
 ---
@@ -243,7 +309,7 @@ link, and the other way round.
 | Keys | Action |
 |---|---|
 | Ctrl+O · Ctrl+S · Ctrl+Shift+S | open SVG · save as next version (`cut3 → cut4`) · overwrite |
-| Ctrl+E | export G-code |
+| Ctrl+Shift+O · Ctrl+E | open a G-code file · export G-code |
 | Ctrl+P | cut presets (styles) |
 | Ctrl+R · Ctrl+J | repair all · join selected into one shape |
 | Ctrl+G · Ctrl+U (or Ctrl+Shift+G) | group · ungroup |
@@ -257,7 +323,8 @@ link, and the other way round.
 | Right click | context menu (canvas or Layers list) |
 | Right drag · middle drag · wheel | pan · pan · zoom |
 
-Decimal fields accept both `.` and `,`, whatever your Windows number format.
+Every menu shortcut can be changed in Tools ▸ Keyboard shortcuts. Decimal fields accept both `.` and `,`, whatever
+your Windows number format.
 
 ### Right-click menu
 On a selection, on the canvas or in the Layers list:
@@ -265,9 +332,9 @@ On a selection, on the canvas or in the Layers list:
 - **Group / Ungroup:** selecting every object of a group on the canvas counts as selecting the group, so groups nest
   rather than flatten. Ungroup removes the nearest group; layers are never ungrouped.
 - **Move to layer ▸**, **Join into one shape**, **Cut order ▸** (first, earlier, later, last), **Hide / Show**,
-  **Lock / Unlock**, **Delete**.
+  **Lock / Unlock**, **Run from here**, **Delete**.
 
-On empty canvas: Select all, Auto-order, New layer, Fit view, Preview. Right-clicking an object outside the
+On empty canvas: Select all, Auto-order, New layer, Fit view, Preview, and **Move laser here** (laser off). Right-clicking an object outside the
 selection acts on that object. Hidden objects can't be clicked on the canvas; show them again from the Layers list.
 
 ### Layers panel
@@ -386,6 +453,10 @@ Everything below runs headless; no laser is needed.
 | `python sim/arm_dialog_test.py` | the goggles dialog can only be confirmed by a mouse drag: 13 checks |
 | `python sim/theme_test.py` | Night ⇄ Studio switch, live and remembered, file cards in the same colours, no red in Studio's content: 26 checks |
 | `python sim/stream_view_test.py` | the rolling G-code stream: right line and colour in the preview, a run and after a resume: 19 checks |
+| `python sim/gcode_open_test.py` | opening G-code files (modal lines, G2/G3 and R arcs, inches, G91), the test pattern generators, and running an imported file on the simulated laser through a WiFi drop and resume: 35 checks |
+| `python sim/custom_buttons_test.py` | custom buttons on the simulated laser: two-state, placeholders, enable rules, the laser-on prompt for buttons that fire, import / export: 15 checks |
+| `python sim/run_from_test.py` | run from an object and from a line, move-laser-here, and auto-cooling (automatic, ask, and declined then RESUME), all with complete, clean plates: 19 checks |
+| `python sim/extras_test.py` | laser usage counter, $$ export / import, sounds, keyboard shortcut editor: 21 checks |
 | `python sim/run_failures.py` | the real streamer against a simulated GRBL over modelled USB and WiFi links, through 17 failure scenarios → [SIMULATION.md](SIMULATION.md) |
 | `python sim/e2e_wifi_test.py` | the whole app against a simulated WiFi laser that drops the connection mid-job |
 | `python sim/laser_sim.py tcp --port 8080` | a simulated laser to point Edge Burn at (`serial` also works) |
@@ -415,6 +486,8 @@ machine). It:
 | `edgeburn/laser_safety.py`, `watchdog_proc.py`, `arm_dialog.py` | laser-on gate, watchdog thread and process, goggles dialog |
 | `edgeburn/gcode.py` | compiler: toolpaths, per-line map for resume, bed check, extents |
 | `edgeburn/kerf.py` | kerf compensation (Clipper offsets) and overcut |
+| `edgeburn/gcode_import.py`, `testgen.py` | opening existing G-code files; test pattern generators and the single-stroke label font |
+| `edgeburn/custom_buttons.py`, `laser_usage.py`, `sounds.py` | custom G-code buttons, laser-hours counter, notification sounds |
 | `edgeburn/model.py` | shapes, presets, machine profiles, repair, auto-order modes |
 | `edgeburn/svg_import.py` | SVG → polylines in mm, Inkscape layers; SVG export |
 | `edgeburn/doc.py`, `layers.py` | Inkscape-style layer and group tree |
@@ -432,6 +505,8 @@ machine). It:
 Built with [Qt for Python (PySide6)](https://doc.qt.io/qtforpython/) (LGPLv3),
 [svgelements](https://github.com/meerk40t/svgelements) (MIT) and
 [pyclipper](https://github.com/fonttools/pyclipper) (MIT), a wrapper for Angus Johnson's Clipper (Boost licence).
+The test patterns, cutting test and shake test follow [LaserGRBL](https://github.com/arkypita/LaserGRBL)'s (GPLv3)
+designs; no LaserGRBL code is included.
 The Windows build bundles CPython (PSF licence).
 
 Edge Burn is made by **[Edge Kinetica](https://edgekinetica.com)**.

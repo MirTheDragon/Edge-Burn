@@ -132,6 +132,7 @@ def selftest() -> int:
         from PySide6 import QtCore, QtGui, QtWidgets, QtNetwork, QtSerialPort  # noqa: F401
         import svgelements  # noqa: F401
         import edgeburn.laser_safety, edgeburn.watchdog_proc, edgeburn.arm_dialog  # noqa: F401,E401
+        import edgeburn.gcode_import, edgeburn.testgen, edgeburn.custom_buttons, edgeburn.laser_usage, edgeburn.sounds  # noqa: F401,E401
         import pyclipper  # noqa: F401
         sys.path.insert(0, HERE)
         import edgeburn.main_window, edgeburn.protocol, edgeburn.transport, edgeburn.discover  # noqa: F401,E401

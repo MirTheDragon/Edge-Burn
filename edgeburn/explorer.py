@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPu
 from . import theme
 from .model import CONFIG_DIR
 
-EXTS = (".svg", ".eburn", ".ecut")
+EXTS = (".svg", ".eburn", ".ecut", ".nc", ".gcode", ".gc", ".ngc", ".tap", ".cnc")
 THUMB = QSize(176, 118)
 CARD = QSize(196, 178)
 ROLE_PATH = Qt.UserRole
@@ -45,7 +45,11 @@ class _ThumbJob(QRunnable):
         sc_ = self.scheme
         img.fill(QColor(sc_.get("bg", theme.BG0)))
         try:
-            if self.path.lower().endswith((".eburn", ".ecut")):
+            if self.path.lower().endswith((".nc", ".gcode", ".gc", ".ngc", ".tap", ".cnc")):
+                from .gcode_import import load_gcode
+                imp = load_gcode(self.path)
+                shapes, doc = imp.shapes, imp.doc
+            elif self.path.lower().endswith((".eburn", ".ecut")):
                 from .model import load_project
                 shapes, doc = load_project(self.path)
             else:
