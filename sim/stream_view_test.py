@@ -78,7 +78,7 @@ for frac in (0.1, 0.43, 0.8):
     check(f"preview at {int(frac * 100)} % shows the line being cut", w.stream.head == job.tl_line[min(k, len(job.tl_line) - 1)])
     i = w.stream.head
     si = job.line_si[i]
-    check(f"  …coloured by its object's style", si >= 0 and w.stream.colors[i].name() == job.shape_colors[si].lower(),
+    check(f"  …coloured like its object on the canvas", si >= 0 and w.stream.colors[i].name() == w._job_colors()[0][si].lower(),
           f"{job.lines[i]}")
 w.preview_btn.setChecked(False)
 settle()
@@ -96,7 +96,9 @@ w._stream_run_tick()
 check("run: newest sent line at the bottom", w.stream.head == 811)
 check("run: executing line marked", w.stream.exec_line == 798)
 eng = [i for i, ln in enumerate(prog.lines) if "S300 F3000" in ln][0]
-check("run: Engrave lines in the Engrave colour", w.stream.colors[eng].name() == pm["Engrave"].color.lower())
+si_eng = [s for ln, s in zip(job.lines, job.line_si) if ln.split(";")[0].strip()][eng]
+check("run: Engrave lines in their object's colour (same as canvas)",
+      w.stream.colors[eng].name() == w._job_colors()[0][si_eng].lower())
 coloured = sum(c is not None for c in w.stream.colors)
 check("run: every move line is coloured", coloured >= len([ln for ln in prog.lines if ln.startswith(("G0", "G1"))]) - 2)
 
@@ -111,7 +113,7 @@ for i, pid in enumerate(rp.line_path):
     if 0 <= pid < len(rp.paths) and w.stream.colors[i] is not None:
         name = rp.paths[pid].shape
         idx = next(j for j, n in enumerate(job.shape_names) if n.rsplit(" [", 1)[0] == name)
-        ok += w.stream.colors[i].name() == job.shape_colors[idx].lower()
+        ok += w.stream.colors[i].name() == w._job_colors()[0][idx].lower()
 moves = sum(1 for pid in rp.line_path if pid >= 0)
 check("resume: lines keep their object's colour", ok >= moves - 2, f"{ok}/{moves}")
 

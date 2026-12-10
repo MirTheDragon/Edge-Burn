@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import sys
+from PySide6.QtCore import Qt
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -184,7 +185,43 @@ def rec(p):
 rec(None)
 check("Layers list matches the document", tree_rows() == order, f"{tree_rows()} vs {order}")
 
-# ---- colour-coded preview
+# ---- colour by layer / group (default)
+from edgeburn import theme
+w.preview_btn.setChecked(False)
+w.set_color_by_group(True)
+app.processEvents()
+gcol = w.doc.node_colors(list(theme.GROUPS))
+groups = list(w.doc.groups)
+check("every layer / group gets a colour", all(g in gcol for g in groups))
+check("…and neighbours differ", len({gcol[g] for g in groups[:min(len(groups), len(theme.GROUPS))]}) ==
+      min(len(groups), len(theme.GROUPS)))
+vis = [s for s in w.visible_shapes() if w.preset_map()[s.preset].mode != "skip"]
+check("canvas shapes take their group's colour",
+      all(w.canvas.color_of.get(s.id) == gcol[w.doc.nearest_group(s.id)] for s in vis if w.doc.nearest_group(s.id)))
+items = {it.data(0, Qt.UserRole): it for it in w.layers._all_items()}
+check("layers tree shows group names in their colour",
+      all(items[g].foreground(0).color().name() == gcol[g].lower() for g in groups if g in items
+          and all(w.doc.groups[a].visible for a in [g] + w.doc.ancestors(g))))
+check("…and a colour chip on every row", all(not it.icon(0).isNull() for it in items.values()))
+w.preview_btn.setChecked(True)
+app.processEvents()
+w.preview_bar.seek(w.preview_bar.T)
+app.processEvents()
+want = {w.canvas.color_of[s.id] for s in vis if s.id in w.canvas.color_of}
+check("preview follows the group colours", set(w.canvas.sim["burn"]) == want, f"{set(w.canvas.sim['burn'])} vs {want}")
+legend = dict(w.canvas.sim_legend)
+check("preview legend lists the groups", all(legend.get(w.doc.groups[w.doc.nearest_group(s.id)].name)
+                                            == w.canvas.color_of[s.id] for s in vis), str(legend))
+w.preview_btn.setChecked(False)
+old_theme = theme.NAME
+w.set_theme("studio" if old_theme == "night" else "night")
+app.processEvents()
+check("theme switch recolours the groups", w.canvas.color_of.get(vis[0].id) == w.doc.node_colors(list(theme.GROUPS))[vis[0].id])
+w.set_theme(old_theme)
+
+# ---- colour by style (View menu toggle off)
+w.act_color_by_group.setChecked(False)
+app.processEvents()
 w.set_style([by("logo").id], "Engrave")
 w.set_style([by("panelB").id], "Double Cut")
 w.preview_btn.setChecked(True)
@@ -193,10 +230,11 @@ w.preview_bar.seek(w.preview_bar.T)
 app.processEvents()
 pm = w.preset_map()
 want = {pm[s.preset].color for s in w.visible_shapes() if pm[s.preset].mode != "skip"}
-check("preview draws each style in its own colour", set(w.canvas.sim["burn"]) == want,
+check("by style: preview draws each style in its own colour", set(w.canvas.sim["burn"]) == want,
       f"{set(w.canvas.sim['burn'])} vs {want}")
 legend = dict(w.canvas.sim_legend)
-check("preview legend lists the styles with their colours",
+check("by style: legend lists the styles with their colours",
       all(legend.get(p) == pm[p].color for p in ("Engrave", "Double Cut", "Cut", "Score")), str(legend))
 w.preview_btn.setChecked(False)
+w.act_color_by_group.setChecked(True)
 print(f"\n{passed} checks passed")

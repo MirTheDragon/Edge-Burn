@@ -79,9 +79,11 @@ class ShapeItem(QGraphicsPathItem):
     def paint(self, painter: QPainter, option, widget=None):
         z = self.canvas.zoom()
         preset = self.canvas.presets.get(self.shape_ref.preset)
-        col = QColor(preset.color if preset else theme.TEXT)
-        sel = self.isSelected()
         skip = preset is not None and preset.mode == "skip"
+        col = QColor(preset.color if preset else theme.TEXT)
+        if not skip and self.shape_ref.id in self.canvas.color_of:      # colour by layer / group
+            col = QColor(self.canvas.color_of[self.shape_ref.id])
+        sel = self.isSelected()
         out = self.shape_ref.id in self.canvas.out_ids
         if out:                                   # leaves the bed: own colour + halo
             col = QColor(theme.OUT)
@@ -148,6 +150,7 @@ class Canvas(QGraphicsView):
         theme.styled(self, lambda: f"background: {theme.BG0}; border: none;")
         self.bed_w, self.bed_h = 400.0, 400.0
         self.presets: dict[str, Preset] = {}
+        self.color_of: dict[str, str] = {}     # shape id → colour when colouring by layer / group
         self.items_by_id: dict[str, ShapeItem] = {}
         self.out_ids: dict[str, float] = {}    # shape id -> mm outside the bed
         self.sim_legend: list[tuple[str, str]] = []   # (style, colour) shown during the preview
@@ -603,7 +606,10 @@ class Canvas(QGraphicsView):
                 box = QRectF(sp.x() - 2, sp.y() - 16, 22 if n + 1 < 10 else 28, 14)
                 hot = n == active
                 painter.setPen(Qt.NoPen)
-                painter.setBrush(QColor(theme.RED if hot else theme.RED_DARK))
+                own = self.color_of.get(s.id)
+                painter.setBrush(QColor(theme.RED) if hot else QColor(own).darker(240) if own else QColor(theme.RED_DARK))
+                if own and not hot:
+                    painter.setPen(QPen(QColor(own).darker(130), 1))
                 painter.drawRoundedRect(box, 3, 3)
                 painter.setBrush(Qt.NoBrush)
                 painter.setPen(QColor(theme.WHITE))

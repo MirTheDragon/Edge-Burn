@@ -89,6 +89,31 @@ class Doc:
             out += self.shape_ids_under(c)
         return out
 
+    def node_colors(self, palette: list[str]) -> dict[str, str]:
+        """Colour per node for "colour by layer / group": every layer and group takes the next palette
+        colour in tree order (top to bottom); a shape takes the colour of the group it sits in."""
+        out: dict[str, str] = {}
+        k = 0
+
+        def walk(nid, inherited):
+            nonlocal k
+            if nid in self.groups:
+                col = palette[k % len(palette)] if palette else inherited
+                k += 1
+                out[nid] = col
+                for c in self.children.get(nid, []):
+                    walk(c, col)
+            elif inherited:
+                out[nid] = inherited
+
+        for c in self.children.get(None, []):
+            walk(c, None)
+        return out
+
+    def nearest_group(self, nid) -> str | None:
+        p = self.parent.get(nid)
+        return p if p in self.groups else None
+
     def all_shape_ids(self) -> list[str]:
         out = []
         for c in self.children.get(None, []):

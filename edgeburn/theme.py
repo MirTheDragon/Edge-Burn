@@ -21,7 +21,9 @@ PALETTES = {
         TAB="#e3122b", CHECK="#e3122b",
         BED_FILL="#0d0d11", GRID_MINOR="#121217", GRID_MAJOR="#1d1d24", BED_EDGE="#6d0a14", AXIS="#3a0a12",
         JOBBOX="#7a7a52", TRAVEL="#5a5a6e", RULER_TEXT="#6e6e78", RULER_LINE="#6d0a14", DRO_BG="#0f0f12",
-        LABEL="Night", BLURB="red on black · low blue light"),
+        LABEL="Night", BLURB="red on black · low blue light",
+        # layer / group colours: warm only, so Night stays low on blue light
+        GROUPS=["#e3122b", "#ff8a1a", "#ffd23f", "#f3e2c0", "#ff5470", "#c98a2e", "#ffb38a", "#b0101f"]),
     "studio": dict(
         BG0="#1e1f1c", BG1="#272822", BG2="#2f302a", BG3="#3e3d32", LINE="#46473d",
         TEXT="#f8f8f2", TEXT_DIM="#8f8b74", WHITE="#ffffff",
@@ -31,7 +33,8 @@ PALETTES = {
         TAB="#e3122b", CHECK="#a6e22e",
         BED_FILL="#23241f", GRID_MINOR="#2a2b25", GRID_MAJOR="#37382f", BED_EDGE="#b3172b", AXIS="#a6e22e",
         JOBBOX="#e6db74", TRAVEL="#75715e", RULER_TEXT="#ae81ff", RULER_LINE="#7a1420", DRO_BG="#272822",
-        LABEL="Studio", BLURB="multicolour + laser red · code-editor style"),
+        LABEL="Studio", BLURB="multicolour + laser red · code-editor style",
+        GROUPS=["#e3122b", "#a6e22e", "#66d9ef", "#fd971f", "#ae81ff", "#e6db74", "#f92672", "#3ee0b5"]),
 }
 
 NAME = "night"

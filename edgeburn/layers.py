@@ -7,7 +7,7 @@ layer. Selecting a layer or group selects every object in it on the canvas, so i
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut, QPixmap, QPainter, QIcon
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTreeWidget, QTreeWidgetItem, QPushButton,
                                QComboBox, QAbstractItemView, QLabel, QMessageBox, QHeaderView)
 
@@ -17,6 +17,24 @@ from .doc import Doc
 ROLE_ID = Qt.UserRole
 EYE_ON, EYE_OFF, LOCK_ON, LOCK_OFF = "◉", "○", "■", "□"
 
+
+
+def _swatch(col: str, layer: bool, small: bool = False) -> QIcon:
+    """A little colour chip for the layers tree: filled square for layers/groups, dot for shapes."""
+    pm = QPixmap(12, 12)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(col))
+    if small:
+        p.drawEllipse(3, 3, 6, 6)
+    elif layer:
+        p.drawRoundedRect(1, 1, 10, 10, 2, 2)
+    else:
+        p.drawRoundedRect(2, 2, 8, 8, 2, 2)
+    p.end()
+    return QIcon(pm)
 
 class _Tree(QTreeWidget):
     def __init__(self, panel):
@@ -55,6 +73,7 @@ class LayersPanel(QWidget):
         self.doc: Doc | None = None
         self.shapes = {}
         self.presets = {}
+        self.color_of: dict[str, str] = {}      # node id → colour when colouring by layer / group
         self._sync = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 6, 4, 4)
@@ -140,7 +159,10 @@ class LayersPanel(QWidget):
                 f = QFont(it.font(0))
                 f.setBold(g.kind == "layer")
                 it.setFont(0, f)
-                it.setForeground(0, QColor(theme.WHITE if g.kind == "layer" else theme.TEXT))
+                gc = self.color_of.get(nid)
+                it.setForeground(0, QColor(gc) if gc else QColor(theme.WHITE if g.kind == "layer" else theme.TEXT))
+                if gc:
+                    it.setIcon(0, _swatch(gc, g.kind == "layer"))
                 it.setText(1, EYE_ON if g.visible else EYE_OFF)
                 it.setText(2, LOCK_ON if g.locked else LOCK_OFF)
                 n = len(doc.shape_ids_under(nid))
@@ -156,6 +178,8 @@ class LayersPanel(QWidget):
                 it.setText(1, EYE_ON if s.visible else EYE_OFF)
                 it.setText(2, LOCK_ON if s.locked else LOCK_OFF)
                 it.setText(3, s.preset)
+                if self.color_of.get(nid):
+                    it.setIcon(0, _swatch(self.color_of[nid], False, small=True))
                 p = presets.get(s.preset)
                 if p:
                     it.setForeground(3, QColor(p.color))

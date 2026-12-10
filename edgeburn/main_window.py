@@ -173,6 +173,11 @@ class MainWindow(QMainWindow):
             a = QAction(label, self, checkable=True, checked=True)
             a.toggled.connect(lambda v, at=attr: (setattr(self.canvas, at, v), self.canvas.refresh()))
             m.addAction(a)
+        a = QAction("Colour by layer / group (off: by style)", self, checkable=True,
+                    checked=self.cfg.get("color_by_group", True))
+        a.toggled.connect(self.set_color_by_group)
+        m.addAction(a)
+        self.act_color_by_group = a
 
         m = mb.addMenu("Tools")
         act(m, "Machine profiles…", self.edit_profiles)
@@ -642,6 +647,7 @@ class MainWindow(QMainWindow):
                 s.preset = fallback
         sel = set(keep_sel if keep_sel is not None else self.canvas.selected_ids())
         self.doc.sync([s.id for s in self.shapes])
+        self._update_colors()
         self.canvas.doc = self.doc
         self.canvas.set_shapes(self.shapes, pm)
         self.canvas.select_ids(sel)
@@ -650,6 +656,37 @@ class MainWindow(QMainWindow):
         self.explorer.colors = {p.name: p.color for p in self.presets}
         self._update_issues()
         self._recompile()
+
+    # ------------------------------------------------------------- colours
+    def _update_colors(self):
+        """Colour by layer / group (default): every layer and group gets its own colour from the theme's
+        palette and its shapes follow, on the canvas, in the layers tree, the cut preview and the console.
+        Off: shapes are drawn in their style's colour as before."""
+        by_group = self.cfg.get("color_by_group", True)
+        col = self.doc.node_colors(list(theme.GROUPS)) if by_group else {}
+        self.color_of = col
+        self.canvas.color_of = {k: v for k, v in col.items() if k not in self.doc.groups}
+        self.layers.color_of = col
+
+    def _job_colors(self):
+        """(colour, legend label) per job shape, following the colour mode."""
+        job = self.job
+        cols, labels = [], []
+        for i, sid in enumerate(job.shape_ids):
+            c = getattr(self, "color_of", {}).get(sid)
+            if c:
+                g = self.doc.nearest_group(sid)
+                cols.append(c)
+                labels.append(self.doc.groups[g].name if g else job.shape_styles[i])
+            else:
+                cols.append(job.shape_colors[i])
+                labels.append(job.shape_styles[i])
+        return cols, labels
+
+    def set_color_by_group(self, on: bool):
+        self.cfg["color_by_group"] = bool(on)
+        save_app(self.cfg)
+        self._rebuild()
 
     def _fill_tree(self, sel):
         self._sync_tree = True
@@ -715,7 +752,7 @@ class MainWindow(QMainWindow):
         self.canvas.preview_paths = self.job.preview
         self.canvas.set_out_of_bed(self.job.out_of_bed(float(self.profile["bed_w"]), float(self.profile["bed_h"])))
         if not self._stream_running:
-            self.stream.load(self.job.lines, self.job.line_si, self.job.shape_colors, self.job.shape_names)
+            self.stream.load(self.job.lines, self.job.line_si, self._job_colors()[0], self.job.shape_names)
             self.stream_info.setText(f"{len(self.job.lines)} lines")
         if self.job.notes != getattr(self, "_last_notes", []):
             for n in self.job.notes:
@@ -723,7 +760,7 @@ class MainWindow(QMainWindow):
             self._last_notes = list(self.job.notes)
         if self.preview_btn.isChecked():
             t = self.preview_bar.t
-            self.preview_bar.load(self.job.timeline, self.job.shape_names, self.job.shape_colors, self.job.shape_styles)
+            self.preview_bar.load(self.job.timeline, self.job.shape_names, *self._job_colors())
             self.preview_bar.seek(t)
         self.canvas.viewport().update()
         t = int(self.job.seconds)
@@ -1240,8 +1277,8 @@ class MainWindow(QMainWindow):
                 self.preview_btn.setChecked(False)
                 self.statusBar().showMessage("Nothing to preview", 3000)
                 return
-            self.preview_bar.load(self.job.timeline, self.job.shape_names, self.job.shape_colors, self.job.shape_styles)
-            self.stream.load(self.job.lines, self.job.line_si, self.job.shape_colors, self.job.shape_names)
+            self.preview_bar.load(self.job.timeline, self.job.shape_names, *self._job_colors())
+            self.stream.load(self.job.lines, self.job.line_si, self._job_colors()[0], self.job.shape_names)
             self._tab_before_preview = self.tabs.currentIndex()
             self.tabs.setCurrentIndex(self.console_idx)
             self.preview_bar.show_bar(True)
@@ -1759,7 +1796,7 @@ class MainWindow(QMainWindow):
         job = self.job
         if exact:
             si = [s for ln, s in zip(job.lines, job.line_si) if ln.split(";")[0].strip()]
-            self.stream.load(prog.lines, si, job.shape_colors, job.shape_names)
+            self.stream.load(prog.lines, si, self._job_colors()[0] if job is self.job else job.shape_colors, job.shape_names)
             return
         by_name = {}
         for i, nm in enumerate(job.shape_names):
@@ -1768,7 +1805,7 @@ class MainWindow(QMainWindow):
         for pid in prog.line_path:
             name = prog.paths[pid].shape if 0 <= pid < len(prog.paths) else ""
             si.append(by_name.get(name, -1))
-        self.stream.load(prog.lines, si, job.shape_colors, job.shape_names)
+        self.stream.load(prog.lines, si, self._job_colors()[0] if job is self.job else job.shape_colors, job.shape_names)
 
     def _stream_run_start(self, prog):
         self._stream_load_program(prog, exact=True)
@@ -1817,9 +1854,11 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QApplication
         qss = theme.apply(name)
         QApplication.instance().setStyleSheet(qss)
+        self.theme_sw.set_name(name, emit=False)
+        if getattr(self, "doc", None) is not None:
+            self._rebuild()                         # group colours come from the theme's palette
         self.canvas.restyle()
         self.stream.restyle()
-        self.theme_sw.set_name(name, emit=False)
         for w in QApplication.instance().allWidgets():
             w.update()
         self._refresh_link_label() if hasattr(self, "_refresh_link_label") else None

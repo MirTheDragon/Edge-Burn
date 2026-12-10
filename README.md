@@ -153,8 +153,14 @@ link is fast enough before you trust it with a long job.
 
 ### Two themes: Night and Studio
 The switch under RESET 100% toggles **Night** (red on black, almost no blue light, easy on the eyes in a dark
-workshop) and **Studio** (a multicolour code-editor style: run in green, stop in pink, hold in orange,
-connect in cyan, numbers in purple, the job box in yellow). Hover over it to see both. Your choice is remembered.
+workshop) and **Studio** (a multicolour code-editor style with the same laser-red accent: run in green, hold in
+orange, connect in cyan, numbers in purple, the job box in yellow). Hover over it to see both. Your choice is
+remembered.
+
+Every layer and group gets its own colour from the theme's palette (warm reds, oranges and ambers in Night;
+the full multicolour range in Studio). Its shapes follow everywhere: on the canvas, in the layers list (with a
+colour chip on each row), in the cut preview and its legend, and in the console stream. The style still shows in
+the PRESET column. **View → Colour by layer / group** switches back to colouring by style.
 
 ![Edge Burn in the Studio theme](docs/img/studio.png)
 
@@ -374,7 +380,7 @@ Everything below runs headless; no laser is needed.
 | Command | What it covers |
 |---|---|
 | `python sim/ui_test.py sim/ui_project` | drives the whole window with mouse and keyboard: 50 checks, frame times, a video |
-| `python sim/layers_menu_test.py` | layers, grouping, ungrouping, right-click menus, styles and the colour-coded preview: 34 checks |
+| `python sim/layers_menu_test.py` | layers, grouping, ungrouping, right-click menus, styles and group and style colours in canvas, list and preview: 42 checks |
 | `python sim/laser_safety_test.py` | arming gate, job-end laser off, idle monitor, and the freeze / crash watchdogs against the laser simulator over WiFi and USB: 32 checks |
 | `python sim/arm_dialog_test.py` | the goggles dialog can only be confirmed by a mouse drag: 13 checks |
 | `python sim/theme_test.py` | Night ⇄ Studio switch, live and remembered: 10 checks |
