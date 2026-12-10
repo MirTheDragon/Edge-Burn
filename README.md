@@ -159,7 +159,7 @@ remembered.
 
 Every layer and group gets its own colour from the theme's palette (warm reds, oranges and ambers in Night;
 the full multicolour range in Studio). Its shapes follow everywhere: on the canvas, in the layers list (with a
-colour chip on each row), in the cut preview and its legend, and in the console stream. The style still shows in
+colour chip on each row), in the cut preview and its legend, in the console stream and on the file browser cards. The style still shows in
 the PRESET column. **View → Colour by layer / group** switches back to colouring by style.
 
 ![Edge Burn in the Studio theme](docs/img/studio.png)
@@ -383,7 +383,7 @@ Everything below runs headless; no laser is needed.
 | `python sim/layers_menu_test.py` | layers, grouping, ungrouping, right-click menus, styles and group and style colours in canvas, list and preview: 42 checks |
 | `python sim/laser_safety_test.py` | arming gate, job-end laser off, idle monitor, and the freeze / crash watchdogs against the laser simulator over WiFi and USB: 32 checks |
 | `python sim/arm_dialog_test.py` | the goggles dialog can only be confirmed by a mouse drag: 13 checks |
-| `python sim/theme_test.py` | Night ⇄ Studio switch, live and remembered: 10 checks |
+| `python sim/theme_test.py` | Night ⇄ Studio switch, live and remembered, file cards in the same colours: 15 checks |
 | `python sim/stream_view_test.py` | the rolling G-code stream: right line and colour in the preview, a run and after a resume: 19 checks |
 | `python sim/run_failures.py` | the real streamer against a simulated GRBL over modelled USB and WiFi links, through 17 failure scenarios → [SIMULATION.md](SIMULATION.md) |
 | `python sim/e2e_wifi_test.py` | the whole app against a simulated WiFi laser that drops the connection mid-job |

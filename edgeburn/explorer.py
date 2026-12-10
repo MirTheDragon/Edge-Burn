@@ -31,17 +31,19 @@ def natural_key(s: str):
 
 # ------------------------------------------------------------------ thumbnails (background threads)
 class _ThumbSignals(QObject):
-    ready = Signal(str, float, QImage)
+    ready = Signal(str, float, QImage, str)
 
 
 class _ThumbJob(QRunnable):
-    def __init__(self, path, mtime, colors, sig):
+    def __init__(self, path, mtime, scheme, sig):
         super().__init__()
-        self.path, self.mtime, self.colors, self.sig = path, mtime, colors, sig
+        self.path, self.mtime, self.scheme, self.sig = path, mtime, scheme, sig
+        self.key = ""
 
     def run(self):
         img = QImage(THUMB, QImage.Format_ARGB32_Premultiplied)
-        img.fill(QColor(theme.BG0))
+        sc_ = self.scheme
+        img.fill(QColor(sc_.get("bg", theme.BG0)))
         try:
             if self.path.lower().endswith((".eburn", ".ecut")):
                 from .model import load_project
@@ -50,10 +52,15 @@ class _ThumbJob(QRunnable):
                 from .svg_import import import_svg
                 shapes, _, doc = import_svg(self.path)
             polys = []
+            colors, skip = sc_.get("colors", {}), sc_.get("skip", ())
+            node = doc.node_colors(list(sc_["groups"])) if sc_.get("by_group") and sc_.get("groups") else {}
             for s in shapes:
                 if not doc.visible(s.id, s.visible):
                     continue
-                col = self.colors.get(getattr(s, "preset", ""), theme.RED)
+                pre = getattr(s, "preset", "")
+                col = colors.get(pre, theme.RED)
+                if pre not in skip and s.id in node:            # same colours as the main window
+                    col = node[s.id]
                 polys += [(col, pl) for pl in s.world()]
             pts = [p for _, pl in polys for p in pl]
             if pts:
@@ -77,14 +84,14 @@ class _ThumbJob(QRunnable):
             p.end()
         try:
             THUMB_DIR.mkdir(parents=True, exist_ok=True)
-            img.save(str(_thumb_file(self.path, self.mtime)))
+            img.save(str(_thumb_file(self.path, self.mtime, self.key)))
         except Exception:
             pass
-        self.sig.ready.emit(self.path, self.mtime, img)
+        self.sig.ready.emit(self.path, self.mtime, img, self.key)
 
 
-def _thumb_file(path, mtime):
-    h = hashlib.sha1(f"{os.path.abspath(path)}|{mtime}".encode()).hexdigest()[:20]
+def _thumb_file(path, mtime, key=""):
+    h = hashlib.sha1(f"{os.path.abspath(path)}|{mtime}|{key}".encode()).hexdigest()[:20]
     return THUMB_DIR / f"{h}.png"
 
 
@@ -181,8 +188,9 @@ class FileExplorer(QWidget):
         self.folder = ""
         self.current = ""
         self.dirty = False
-        self.colors = colors or {}
-        self.cache: dict[str, tuple[float, QImage]] = {}
+        self.scheme = {"colors": dict(colors or {}), "skip": [], "by_group": False, "groups": [], "bg": theme.BG0}
+        self.scheme_key = repr(sorted(self.scheme.items()))
+        self.cache: dict[str, tuple[float, str, QImage]] = {}
         self.pending: set[str] = set()
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(max(2, min(4, QThreadPool.globalInstance().maxThreadCount())))
@@ -503,24 +511,47 @@ class FileExplorer(QWidget):
             mtime = os.path.getmtime(path)
         except OSError:
             return None
+        sk = self.scheme_key
         c = self.cache.get(path)
-        if c and c[0] == mtime:
-            return c[1]
-        f = _thumb_file(path, mtime)
+        if c and c[0] == mtime and c[1] == sk:
+            return c[2]
+        f = _thumb_file(path, mtime, sk)
         if f.exists():
             img = QImage(str(f))
             if not img.isNull():
-                self.cache[path] = (mtime, img)
+                self.cache[path] = (mtime, sk, img)
                 return img
-        key = f"{path}|{mtime}"
+        key = f"{path}|{mtime}|{sk}"
         if key not in self.pending:
             self.pending.add(key)
-            self.pool.start(_ThumbJob(path, mtime, dict(self.colors), self.sig))
-        return c[1] if c else None
+            job = _ThumbJob(path, mtime, dict(self.scheme), self.sig)
+            job.key = sk
+            self.pool.start(job)
+        return c[2] if c else None                     # old picture until the new one is ready
 
-    def _thumb_ready(self, path, mtime, img):
-        self.pending.discard(f"{path}|{mtime}")
-        self.cache[path] = (mtime, img)
+    def set_scheme(self, colors: dict, skip=(), by_group=False, groups=(), bg=None):
+        """Card previews use the same colours as the main window: preset colours, or the layer / group
+        colours of the current theme. A change re-renders the cards (each colour scheme is cached)."""
+        sch = {"colors": dict(colors), "skip": sorted(skip), "by_group": bool(by_group),
+               "groups": list(groups), "bg": bg or theme.BG0}
+        key = repr(sorted(sch.items()))
+        if key == self.scheme_key:
+            return
+        self.scheme, self.scheme_key = sch, key
+        self.list.viewport().update()
+
+    @property
+    def colors(self):
+        return self.scheme["colors"]
+
+    @colors.setter
+    def colors(self, v):
+        self.set_scheme(v, self.scheme["skip"], self.scheme["by_group"], self.scheme["groups"], self.scheme["bg"])
+
+    def _thumb_ready(self, path, mtime, img, key=""):
+        self.pending.discard(f"{path}|{mtime}|{key}")
+        if key == self.scheme_key or path not in self.cache:
+            self.cache[path] = (mtime, key, img)
         self.list.viewport().update()
 
     # -------------------------------------------------------------- interaction

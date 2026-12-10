@@ -653,7 +653,9 @@ class MainWindow(QMainWindow):
         self.canvas.select_ids(sel)
         self._fill_tree(sel)
         self.layers.set_doc(self.doc, self.shapes, pm, sel)
-        self.explorer.colors = {p.name: p.color for p in self.presets}
+        self.explorer.set_scheme({p.name: p.color for p in self.presets},
+                                 [p.name for p in self.presets if p.mode == "skip"],
+                                 self.cfg.get("color_by_group", True), list(theme.GROUPS), theme.BG0)
         self._update_issues()
         self._recompile()
 
