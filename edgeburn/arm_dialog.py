@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import Qt, QPointF, QRectF, QTimer, QVariantAnimation, QEasingCurve, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QFont, QLinearGradient
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QFont, QLinearGradient, QRadialGradient
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox, QPushButton, QWidget,
                                QFrame)
 
@@ -36,11 +36,11 @@ class GogglesSlider(QWidget):
 
     # geometry ------------------------------------------------------------
     def _face_c(self):
-        return QPointF(self.width() - 120, 98)
+        return QPointF(self.width() - 120, 92)
 
     def _eyes(self):
         c = self._face_c()
-        return QPointF(c.x(), c.y() - 8)
+        return QPointF(c.x(), c.y() - 7)
 
     def _start(self):
         return QPointF(70, 118)
@@ -54,7 +54,7 @@ class GogglesSlider(QWidget):
 
     def _goggle_rect(self):
         p = self._goggle_pos()
-        return QRectF(p.x() - 46, p.y() - 18, 92, 36)
+        return QRectF(p.x() - 46, p.y() - 16, 92, 32)
 
     def _set_t(self, v):
         self.t = float(v)
@@ -135,84 +135,215 @@ class GogglesSlider(QWidget):
             e = self._eyes()
             p.setPen(QPen(QColor(theme.RED), 1.5, Qt.DotLine))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(QRectF(e.x() - 50, e.y() - 22, 100, 44), 10, 10)
+            p.drawEllipse(QRectF(e.x() - 52, e.y() - 24, 104, 48))
         p.end()
 
     def _draw_face(self, p, dim):
+        """A plain front-on head: real proportions (eyes halfway down the head), jaw, ears, brows, lips."""
         c = self._face_c()
-        skin = QColor(214, 170, 136) if not dim else QColor(120, 104, 96)
-        hair = QColor(46, 36, 32)
-        # neck + shoulders
+        x0, y0 = c.x(), c.y()
+        skin = QColor(222, 178, 146) if not dim else QColor(128, 112, 104)
+        shade = skin.darker(118)
+        line = skin.darker(150)
+        hair = QColor(52, 38, 30) if not dim else QColor(86, 78, 74)
+        shirt = QColor(theme.BG3)
+
+        def P(dx, dy):
+            return QPointF(x0 + dx, y0 + dy)
+
+        # shoulders + shirt
+        sh = QPainterPath(P(-92, 100))
+        sh.cubicTo(P(-88, 74), P(-56, 66), P(-26, 62))
+        sh.lineTo(P(26, 62))
+        sh.cubicTo(P(56, 66), P(88, 74), P(92, 100))
+        sh.closeSubpath()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(theme.BG2))
-        p.drawRoundedRect(QRectF(c.x() - 70, c.y() + 62, 140, 40), 20, 20)
-        p.setBrush(skin.darker(110))
-        p.drawRect(QRectF(c.x() - 16, c.y() + 44, 32, 26))
-        # ears
-        p.setBrush(skin.darker(106))
-        p.drawEllipse(QRectF(c.x() - 52, c.y() - 12, 14, 26))
-        p.drawEllipse(QRectF(c.x() + 38, c.y() - 12, 14, 26))
-        # head
-        p.setBrush(skin)
-        p.drawEllipse(QRectF(c.x() - 44, c.y() - 58, 88, 112))
-        # hair
-        hp = QPainterPath()
-        hp.moveTo(c.x() - 45, c.y() - 6)
-        hp.cubicTo(c.x() - 52, c.y() - 70, c.x() + 52, c.y() - 74, c.x() + 45, c.y() - 6)
-        hp.cubicTo(c.x() + 36, c.y() - 40, c.x() - 10, c.y() - 46, c.x() - 45, c.y() - 6)
-        p.setBrush(hair if not dim else hair.lighter(140))
-        p.drawPath(hp)
-        # eyes (hidden behind the lenses once the goggles are on)
-        e = self._eyes()
-        for dx in (-17, 17):
-            p.setBrush(QColor(240, 236, 230))
-            p.drawEllipse(QRectF(e.x() + dx - 8, e.y() - 5, 16, 10))
-            p.setBrush(QColor(40, 40, 46))
-            p.drawEllipse(QRectF(e.x() + dx - 3.5, e.y() - 3.5, 7, 7))
-        # nose + mouth
-        p.setPen(QPen(skin.darker(135), 2, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(QPointF(c.x(), c.y() + 2), QPointF(c.x() - 4, c.y() + 18))
-        p.drawLine(QPointF(c.x() - 4, c.y() + 18), QPointF(c.x() + 3, c.y() + 18))
-        mouth = QPainterPath(QPointF(c.x() - 13, c.y() + 32))
-        smile = 6 if self.t > 0.97 else 0
-        mouth.quadTo(QPointF(c.x(), c.y() + 32 + smile), QPointF(c.x() + 13, c.y() + 32))
+        p.setBrush(shirt)
+        p.drawPath(sh)
+        # neck, with the shadow under the jaw
+        nk = QPainterPath(P(-21, 30))
+        nk.cubicTo(P(-20, 48), P(-24, 60), P(-30, 66))
+        nk.quadTo(P(0, 74), P(30, 66))
+        nk.cubicTo(P(24, 60), P(20, 48), P(21, 30))
+        nk.closeSubpath()
+        p.setBrush(skin.darker(108))
+        p.drawPath(nk)
+        sd = QPainterPath(P(-21, 38))
+        sd.quadTo(P(0, 62), P(21, 38))
+        sd.lineTo(P(21, 30))
+        sd.lineTo(P(-21, 30))
+        sd.closeSubpath()
+        p.setBrush(shade)
+        p.drawPath(sd)
+        # collar
+        p.setPen(QPen(QColor(theme.LINE), 2))
         p.setBrush(Qt.NoBrush)
-        p.drawPath(mouth)
+        col = QPainterPath(P(-30, 66))
+        col.quadTo(P(0, 80), P(30, 66))
+        p.drawPath(col)
+
+        # ears (behind the head outline)
+        for s in (-1, 1):
+            ear = QPainterPath(P(s * 42, -14))
+            ear.cubicTo(P(s * 54, -22), P(s * 58, -2), P(s * 52, 10))
+            ear.cubicTo(P(s * 49, 18), P(s * 44, 20), P(s * 41, 14))
+            ear.closeSubpath()
+            p.setPen(QPen(line, 1.2))
+            p.setBrush(skin.darker(104))
+            p.drawPath(ear)
+            inner = QPainterPath(P(s * 45, -9))
+            inner.cubicTo(P(s * 52, -12), P(s * 53, 2), P(s * 48, 9))
+            p.setPen(QPen(shade.darker(108), 1.4, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(inner)
+
+        # head outline: crown, temples, cheekbones, jaw angle, chin
+        head = QPainterPath(P(0, -72))
+        head.cubicTo(P(30, -72), P(46, -52), P(46, -22))                 # crown → temple
+        head.cubicTo(P(46, -4), P(45, 10), P(41, 24))                    # cheekbone
+        head.cubicTo(P(37, 38), P(26, 50), P(14, 56))                    # jaw
+        head.cubicTo(P(7, 59), P(-7, 59), P(-14, 56))                    # chin
+        head.cubicTo(P(-26, 50), P(-37, 38), P(-41, 24))
+        head.cubicTo(P(-45, 10), P(-46, -4), P(-46, -22))
+        head.cubicTo(P(-46, -52), P(-30, -72), P(0, -72))
+        g = QRadialGradient(P(-8, -10), 70)
+        g.setColorAt(0, skin.lighter(106))
+        g.setColorAt(0.7, skin)
+        g.setColorAt(1, shade)
+        p.setPen(QPen(line, 1.4))
+        p.setBrush(g)
+        p.drawPath(head)
+
+        # hair: covers the crown, hairline across the forehead, sideburns down to the ears
+        hp = QPainterPath(P(-47, -14))
+        hp.cubicTo(P(-50, -62), P(-26, -80), P(2, -79))
+        hp.cubicTo(P(32, -79), P(52, -60), P(47, -14))
+        hp.lineTo(P(43, -16))
+        hp.cubicTo(P(43, -34), P(36, -44), P(24, -46))
+        hp.cubicTo(P(10, -42), P(-6, -50), P(-22, -46))
+        hp.cubicTo(P(-36, -44), P(-43, -32), P(-43, -16))
+        hp.closeSubpath()
+        p.setPen(Qt.NoPen)
+        p.setBrush(hair)
+        p.drawPath(hp)
+
+        # eyebrows
+        p.setPen(QPen(hair, 3.2, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        for s in (-1, 1):
+            br = QPainterPath(P(s * 9, -19))
+            br.cubicTo(P(s * 16, -24), P(s * 26, -24), P(s * 31, -19))
+            p.drawPath(br)
+
+        # eyes: almond shape, iris, pupil, upper lid line
+        e = self._eyes()
+        for s in (-1, 1):
+            ex = e.x() + s * 20
+            ey = e.y()
+            alm = QPainterPath(QPointF(ex - 10, ey))
+            alm.cubicTo(QPointF(ex - 5, ey - 7), QPointF(ex + 5, ey - 7), QPointF(ex + 10, ey))
+            alm.cubicTo(QPointF(ex + 5, ey + 5), QPointF(ex - 5, ey + 5), QPointF(ex - 10, ey))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(244, 240, 234))
+            p.drawPath(alm)
+            p.save()
+            p.setClipPath(alm)
+            p.setBrush(QColor(92, 64, 42) if not dim else QColor(90, 86, 84))
+            p.drawEllipse(QPointF(ex, ey - 0.5), 4.6, 4.6)
+            p.setBrush(QColor(18, 16, 16))
+            p.drawEllipse(QPointF(ex, ey - 0.5), 2.0, 2.0)
+            p.setBrush(QColor(255, 255, 255, 200))
+            p.drawEllipse(QPointF(ex + 1.6, ey - 2.0), 1.0, 1.0)
+            p.restore()
+            lid = QPainterPath(QPointF(ex - 11, ey + 0.5))
+            lid.cubicTo(QPointF(ex - 5, ey - 7.5), QPointF(ex + 5, ey - 7.5), QPointF(ex + 11, ey + 0.5))
+            p.setPen(QPen(line.darker(130), 1.6, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(lid)
+            crease = QPainterPath(QPointF(ex - 8, ey - 6))
+            crease.quadTo(QPointF(ex, ey - 11), QPointF(ex + 8, ey - 6))
+            p.setPen(QPen(shade, 1.0))
+            p.drawPath(crease)
+
+        # nose: bridge shadow, tip, nostrils
+        p.setPen(QPen(shade, 1.4, Qt.SolidLine, Qt.RoundCap))
+        bridge = QPainterPath(P(-5, -6))
+        bridge.cubicTo(P(-6, 4), P(-8, 10), P(-9, 16))
+        p.drawPath(bridge)
+        p.setPen(QPen(line, 1.6, Qt.SolidLine, Qt.RoundCap))
+        tip = QPainterPath(P(-10, 17))
+        tip.cubicTo(P(-8, 22), P(-4, 20), P(0, 22))
+        tip.cubicTo(P(4, 20), P(8, 22), P(10, 17))
+        p.drawPath(tip)
+
+        # lips; he smiles once the goggles are on
+        smile = 3.5 if self.t > 0.97 else 0.0
+        upper = QPainterPath(P(-14, 34 - smile))
+        upper.cubicTo(P(-8, 30), P(-3, 30), P(0, 31.5))
+        upper.cubicTo(P(3, 30), P(8, 30), P(14, 34 - smile))
+        upper.cubicTo(P(6, 35), P(-6, 35), P(-14, 34 - smile))
+        lower = QPainterPath(P(-14, 34 - smile))
+        lower.cubicTo(P(-6, 35 + smile * 0.6), P(6, 35 + smile * 0.6), P(14, 34 - smile))
+        lower.cubicTo(P(8, 41), P(-8, 41), P(-14, 34 - smile))
+        lip = QColor(184, 116, 104) if not dim else QColor(120, 100, 96)
+        p.setPen(Qt.NoPen)
+        p.setBrush(lip.darker(112))
+        p.drawPath(upper)
+        p.setBrush(lip)
+        p.drawPath(lower)
+        p.setPen(QPen(lip.darker(150), 1.2, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        mid = QPainterPath(P(-14, 34 - smile))
+        mid.cubicTo(P(-6, 35 + smile * 0.6), P(6, 35 + smile * 0.6), P(14, 34 - smile))
+        p.drawPath(mid)
+        # chin shadow
+        p.setPen(QPen(shade, 1.2, Qt.SolidLine, Qt.RoundCap))
+        ch = QPainterPath(P(-6, 47))
+        ch.quadTo(P(0, 49), P(6, 47))
+        p.drawPath(ch)
 
     def _draw_goggles(self, p, dim):
+        """Safety goggles with oval orange lenses in one wrap-round frame."""
         g = self._goggle_pos()
         on = self.t > 0.97
-        strap = QColor(30, 30, 34)
+        frame_c = QColor(26, 26, 30)
         # strap round the head once on
         if on:
-            p.setPen(QPen(strap, 7, Qt.SolidLine, Qt.RoundCap))
-            p.drawLine(QPointF(g.x() - 52, g.y()), QPointF(g.x() - 40, g.y()))
-            p.drawLine(QPointF(g.x() + 40, g.y()), QPointF(g.x() + 52, g.y()))
-        # frame
+            p.setPen(QPen(frame_c, 6, Qt.SolidLine, Qt.FlatCap))
+            p.drawLine(QPointF(g.x() - 48, g.y() - 1), QPointF(g.x() - 44, g.y()))
+            p.drawLine(QPointF(g.x() + 44, g.y()), QPointF(g.x() + 48, g.y() - 1))
+        else:
+            p.setPen(QPen(frame_c, 4, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            strap = QPainterPath(QPointF(g.x() - 44, g.y()))
+            strap.cubicTo(QPointF(g.x() - 50, g.y() + 22), QPointF(g.x() + 50, g.y() + 22), QPointF(g.x() + 44, g.y()))
+            p.drawPath(strap)
+        # frame: two ovals joined by a bridge
         frame = QPainterPath()
-        frame.addRoundedRect(QRectF(g.x() - 42, g.y() - 15, 84, 30), 12, 12)
-        p.setPen(QPen(QColor(20, 20, 24), 2))
-        p.setBrush(strap)
+        for s in (-1, 1):
+            frame.addEllipse(QPointF(g.x() + s * 21, g.y()), 24, 14.5)
+        frame.addRoundedRect(QRectF(g.x() - 8, g.y() - 7, 16, 7), 3, 3)
+        frame = frame.simplified()
+        p.setPen(QPen(QColor(96, 96, 106) if not dim else QColor(70, 70, 76), 1.4))
+        p.setBrush(frame_c)
         p.drawPath(frame)
         # lenses
         lens = QColor(LENS) if not dim else QColor(120, 90, 70)
-        for dx in (-18, 18):
-            r = QRectF(g.x() + dx - 16, g.y() - 11, 32, 22)
+        for s in (-1, 1):
+            cx = g.x() + s * 21
+            r = QRectF(cx - 20.5, g.y() - 11, 41, 22)
             grad = QLinearGradient(r.topLeft(), r.bottomRight())
-            c1 = QColor(lens)
-            c1.setAlpha(235)
-            c2 = QColor(lens.darker(140))
-            c2.setAlpha(235)
+            c1 = QColor(lens.lighter(112))
+            c1.setAlpha(230)
+            c2 = QColor(lens.darker(150))
+            c2.setAlpha(240)
             grad.setColorAt(0, c1)
             grad.setColorAt(1, c2)
             p.setPen(Qt.NoPen)
             p.setBrush(grad)
-            p.drawRoundedRect(r, 9, 9)
-            p.setBrush(QColor(255, 255, 255, 70))
-            p.drawEllipse(QRectF(r.x() + 5, r.y() + 4, 9, 5))   # glint
-        # bridge
-        p.setBrush(QColor(20, 20, 24))
-        p.drawRect(QRectF(g.x() - 3, g.y() - 6, 6, 8))
+            p.drawEllipse(r)
+            p.setBrush(QColor(255, 255, 255, 80))                       # glint
+            p.drawEllipse(QRectF(cx - 13, g.y() - 7.5, 12, 4))
 
 
 class ArmDialog(QDialog):

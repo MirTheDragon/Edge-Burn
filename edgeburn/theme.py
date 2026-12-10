@@ -2,8 +2,8 @@
 
   night   the Arasaka look: near-black, cold greys, red accents. Almost no blue light, easy on the eyes
           in a dark workshop and next to a laser.
-  studio  a multicolour code-editor style (Monokai-like, as in VS Code): charcoal background with pink,
-          green, orange, cyan, purple and yellow, each meaning one thing everywhere.
+  studio  a multicolour code-editor style (Monokai-like, as in VS Code): charcoal background with Night's
+          laser red as the accent, plus green, orange, cyan, purple and yellow, each meaning one thing everywhere.
 
 Everything reads its colours from this module at draw time (theme.RED, theme.GRID_MAJOR …), so apply()
 switches the whole app. Widgets with their own inline stylesheet register it with styled() so they
@@ -25,13 +25,13 @@ PALETTES = {
     "studio": dict(
         BG0="#1e1f1c", BG1="#272822", BG2="#2f302a", BG3="#3e3d32", LINE="#46473d",
         TEXT="#f8f8f2", TEXT_DIM="#8f8b74", WHITE="#ffffff",
-        RED="#f92672", RED_HOT="#ff5c96", RED_DARK="#5b1a35",          # accent: pink
+        RED="#e3122b", RED_HOT="#ff2a40", RED_DARK="#7a1420",          # accent: Night's laser red
         WARN="#fd971f", OUT="#66d9ef",
         OK="#a6e22e", OK_DARK="#3d5212", INFO="#66d9ef", HOLD="#fd971f", NUM="#ae81ff", STR="#e6db74",
-        TAB="#66d9ef", CHECK="#a6e22e",
-        BED_FILL="#23241f", GRID_MINOR="#2a2b25", GRID_MAJOR="#37382f", BED_EDGE="#66d9ef", AXIS="#a6e22e",
-        JOBBOX="#e6db74", TRAVEL="#75715e", RULER_TEXT="#ae81ff", RULER_LINE="#46473d", DRO_BG="#272822",
-        LABEL="Studio", BLURB="multicolour · code-editor style"),
+        TAB="#e3122b", CHECK="#a6e22e",
+        BED_FILL="#23241f", GRID_MINOR="#2a2b25", GRID_MAJOR="#37382f", BED_EDGE="#b3172b", AXIS="#a6e22e",
+        JOBBOX="#e6db74", TRAVEL="#75715e", RULER_TEXT="#ae81ff", RULER_LINE="#7a1420", DRO_BG="#272822",
+        LABEL="Studio", BLURB="multicolour + laser red · code-editor style"),
 }
 
 NAME = "night"
