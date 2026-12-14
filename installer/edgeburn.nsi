@@ -25,7 +25,7 @@ RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 BrandingText "${APP} by ${COMPANY}  ·  edgekinetica.com"
-ShowInstDetails hide          ; the loading bar is the main thing; "Show details" opens the log
+ShowInstDetails nevershow     ; the loading bar and the avatar fill the installing page
 
 VIProductVersion "1.0.0.0"
 VIAddVersionKey "ProductName" "${APP}"
@@ -59,7 +59,6 @@ VIAddVersionKey "LegalCopyright" "${COMPANY}"
 !define MUI_WELCOMEPAGE_TITLE "Edge Burn by Edge Kinetica"
 !define MUI_WELCOMEPAGE_TEXT "This installs Edge Burn ${VERSION}, laser control for GRBL machines over USB and WiFi.$\r$\n$\r$\nEverything it needs is included: no Python or other software has to be installed first.$\r$\n$\r$\nClick Next to choose where to install it."
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeShow
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE WelcomeLeave
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Edge Burn will be installed in this folder. The default is Program Files; click Browse to pick any other folder."
@@ -235,23 +234,10 @@ FunctionEnd
 
 Function WelcomeShow
   Call DarkPage
-  ShowWindow $mui.WelcomePage.Title ${SW_HIDE}
-  ShowWindow $mui.WelcomePage.Text ${SW_HIDE}
-  StrCpy $1 $mui.WelcomePage
-  !insertmacro PAGE_TITLE $mui.WelcomePage "Edge Burn by Edge Kinetica"
-  ${NSD_CreateLabel} 120u 28u 195u 40u "Hi! This installs Edge Burn ${VERSION}: laser control for GRBL machines over USB and WiFi. Everything it needs is included, nothing else to install first. Click Next to choose where to install it."
-  Pop $0
-  SetCtlColors $0 0xE8E8EC 0x141418
-  ${NSD_CreateLink} 120u 70u 100u 10u "edgekinetica.com"
+  ${NSD_CreateLink} 120u 175u 195u 10u "edgekinetica.com"
   Pop $0
   SetCtlColors $0 0xE3122B 0x141418
   ${NSD_OnClick} $0 OpenSite
-  StrCpy $1 $mui.WelcomePage
-  !insertmacro AVATAR "avatar_hello.bmp" 82
-FunctionEnd
-
-Function WelcomeLeave
-  ${NSD_FreeImage} $AvatarBmp
 FunctionEnd
 
 Function FinishShow
@@ -298,44 +284,27 @@ Function InstFilesShow
   IntOp $R7 $R6 * 2                            ; twice as tall
   IntOp $R8 $R7 - $R6                          ; how far everything below moves down
   System::Call 'user32::SetWindowPos(p R1, p 0, i R2, i R3, i R4, i R7, i 0x14)'
-  Push 1027                                    ; "Show details" button: down
-  Push 0
-  Call MoveDown
-  Push 1016                                    ; the log: down, and shorter by the same amount
-  Push 1
-  Call MoveDown
+  ; the avatar waves hello under the bar: a picture control sized to the space left on the page
+  IntOp $R3 $R3 + $R7                          ; bottom of the bar
+  IntOp $R3 $R3 + $R6                          ; one old bar height of gap
+  System::Call 'user32::GetClientRect(p R0, p R9)'
+  System::Call '*$R9(i, i, i .R4, i .R5)'      ; page width / height
+  IntOp $R5 $R5 - $R3                          ; height left under the bar
+  IntOp $R6 $R5 * 162                          ; picture is 1.62 : 1
+  IntOp $R6 $R6 / 100
+  ${If} $R6 > $R4
+    StrCpy $R6 $R4
+    IntOp $R5 $R6 * 100
+    IntOp $R5 $R5 / 162
+  ${EndIf}
+  IntOp $R2 $R4 - $R6
+  IntOp $R2 $R2 / 2                            ; centred
+  System::Call 'user32::LoadImageW(p 0, w "$PLUGINSDIR\avatar_hello.bmp", i 0, i R6, i R5, i 0x10) p .R1'
+  System::Call 'user32::CreateWindowExW(i 0, w "STATIC", p 0, i 0x5000000E, i R2, i R3, i R6, i R5, p R0, p 0, p 0, p 0) p .R8'
+  SendMessage $R8 0x172 0 $R1                  ; STM_SETIMAGE, IMAGE_BITMAP
   System::Free $R9
 FunctionEnd
 
-; move control (id) of the page $R0 down by $R8 pixels; shrink=1 also makes it that much shorter (uses $R9)
-Function MoveDown
-  Exch $1                                      ; shrink
-  Exch
-  Exch $2                                      ; id
-  Push $3
-  Push $4
-  Push $5
-  Push $6
-  Push $7
-  GetDlgItem $7 $R0 $2
-  System::Call 'user32::GetWindowRect(p r7, p R9)'
-  System::Call 'user32::MapWindowPoints(p 0, p R0, p R9, i 2)'
-  System::Call '*$R9(i .r3, i .r4, i .r5, i .r6)'
-  IntOp $5 $5 - $3
-  IntOp $6 $6 - $4
-  IntOp $4 $4 + $R8
-  ${If} $1 == 1
-    IntOp $6 $6 - $R8
-  ${EndIf}
-  System::Call 'user32::SetWindowPos(p r7, p 0, i r3, i r4, i r5, i r6, i 0x14)'
-  Pop $7
-  Pop $6
-  Pop $5
-  Pop $4
-  Pop $3
-  Pop $2
-  Pop $1
-FunctionEnd
 
 Function OpenSite
   ExecShell "open" "${URL}"
