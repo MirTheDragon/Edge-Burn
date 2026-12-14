@@ -69,7 +69,8 @@ VIAddVersionKey "LegalCopyright" "${COMPANY}"
 !insertmacro MUI_PAGE_COMPONENTS
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW InstFilesShow
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE FinishLeave
 !define MUI_FINISHPAGE_TITLE "Edge Burn is installed"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Edge Burn.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start Edge Burn now"
@@ -188,35 +189,98 @@ FunctionEnd
 !insertmacro DARK_PAGE ""
 !insertmacro DARK_PAGE "un."
 
-; ---- welcome page: the Edge Burn avatar waves hello -------------------------------------------------------
-; MUI's picture strip is 109u wide; she needs more room for the wave, so the page gets its own wider picture
-; (160u × 193u, the full page height) and the title and text move right.
+; ---- welcome and finish pages: the logo panel stays on the left; the Edge Burn avatar sits under the text -----
+; Layout in dialog units (page 318u × 193u): text in the top right, her picture below it, flattened onto the page
+; colour so she reads as a cut-out (the installer can only show BMP pictures, which have no transparency).
 Var AvatarImg
 Var AvatarBmp
-Var WelcomeTitleFont
+Var PageTitleFont
+
+; place control $0 on page $1 at x $2, y $3, width $4, height $5 (dialog units)
+Function PlaceDU
+  System::Call '*(i r2, i r3, i, i) p .r6'
+  IntOp $7 $2 + $4
+  IntOp $8 $3 + $5
+  System::Call '*$6(i r2, i r3, i r7, i r8)'
+  System::Call 'user32::MapDialogRect(p r1, p r6)'
+  System::Call '*$6(i .r2, i .r3, i .r7, i .r8)'
+  IntOp $7 $7 - $2
+  IntOp $8 $8 - $3
+  System::Call 'user32::SetWindowPos(p r0, p 0, i r2, i r3, i r7, i r8, i 0x14)'
+  System::Free $6
+FunctionEnd
+
+!macro PAGE_TITLE PAGE TEXT
+  ${NSD_CreateLabel} 120u 10u 195u 14u "${TEXT}"
+  Pop $0
+  CreateFont $PageTitleFont "$(^Font)" "12" "700"
+  SendMessage $0 ${WM_SETFONT} $PageTitleFont 0
+  SetCtlColors $0 0xE8E8EC 0x141418
+!macroend
+
+!macro AVATAR FILE TOP
+  ${NSD_CreateBitmap} 120u ${TOP}u 198u 193u ""
+  Pop $AvatarImg
+  StrCpy $0 $AvatarImg
+  !insertmacro AVATAR_SIZE ${TOP}
+  ${NSD_SetStretchedImage} $AvatarImg "$PLUGINSDIR\${FILE}" $AvatarBmp
+!macroend
+!macro AVATAR_SIZE TOP
+  StrCpy $2 120
+  StrCpy $3 ${TOP}
+  StrCpy $4 198
+  IntOp $5 193 - ${TOP}
+  Call PlaceDU
+!macroend
+
 Function WelcomeShow
   Call DarkPage
-  ShowWindow $mui.WelcomePage.Image ${SW_HIDE}
   ShowWindow $mui.WelcomePage.Title ${SW_HIDE}
   ShowWindow $mui.WelcomePage.Text ${SW_HIDE}
-  ${NSD_CreateBitmap} 0u 0u 160u 193u ""
-  Pop $AvatarImg
-  ${NSD_SetStretchedImage} $AvatarImg "$PLUGINSDIR\avatar.bmp" $AvatarBmp
-  ${NSD_CreateLabel} 168u 10u 147u 28u "Edge Burn by Edge Kinetica"
-  Pop $0
-  CreateFont $WelcomeTitleFont "$(^Font)" "12" "700"
-  SendMessage $0 ${WM_SETFONT} $WelcomeTitleFont 0
-  SetCtlColors $0 0xE8E8EC 0x141418
-  ${NSD_CreateLabel} 168u 44u 147u 120u "Hi! This installs Edge Burn ${VERSION}, laser control for GRBL machines over USB and WiFi.$\r$\n$\r$\nEverything it needs is included: no Python or other software has to be installed first.$\r$\n$\r$\nClick Next to choose where to install it."
+  StrCpy $1 $mui.WelcomePage
+  !insertmacro PAGE_TITLE $mui.WelcomePage "Edge Burn by Edge Kinetica"
+  ${NSD_CreateLabel} 120u 28u 195u 40u "Hi! This installs Edge Burn ${VERSION}: laser control for GRBL machines over USB and WiFi. Everything it needs is included, nothing else to install first. Click Next to choose where to install it."
   Pop $0
   SetCtlColors $0 0xE8E8EC 0x141418
-  ${NSD_CreateLink} 168u 174u 147u 12u "edgekinetica.com"
+  ${NSD_CreateLink} 120u 70u 100u 10u "edgekinetica.com"
   Pop $0
   SetCtlColors $0 0xE3122B 0x141418
   ${NSD_OnClick} $0 OpenSite
+  StrCpy $1 $mui.WelcomePage
+  !insertmacro AVATAR "avatar_hello.bmp" 82
 FunctionEnd
 
 Function WelcomeLeave
+  ${NSD_FreeImage} $AvatarBmp
+FunctionEnd
+
+Function FinishShow
+  Call DarkPage
+  ShowWindow $mui.FinishPage.Title ${SW_HIDE}
+  ShowWindow $mui.FinishPage.Text ${SW_HIDE}
+  !insertmacro PAGE_TITLE $mui.FinishPage "Edge Burn is installed"
+  ${NSD_CreateLabel} 120u 28u 195u 10u "All set! Edge Burn is ready to go."
+  Pop $0
+  SetCtlColors $0 0xE8E8EC 0x141418
+  ; MUI's own checkbox and link, moved up under the text
+  StrCpy $1 $mui.FinishPage
+  StrCpy $0 $mui.FinishPage.Run
+  StrCpy $2 120
+  StrCpy $3 42
+  StrCpy $4 195
+  StrCpy $5 10
+  Call PlaceDU
+  StrCpy $0 $mui.FinishPage.Link
+  StrCpy $2 120
+  StrCpy $3 56
+  StrCpy $4 100
+  StrCpy $5 10
+  Call PlaceDU
+  StrCpy $1 $mui.FinishPage
+  !insertmacro AVATAR "avatar_done.bmp" 70
+FunctionEnd
+
+Function FinishLeave
   ${NSD_FreeImage} $AvatarBmp
 FunctionEnd
 
@@ -285,7 +349,8 @@ Function .onInit
   SetRegView 64
   SetShellVarContext all
   InitPluginsDir
-  File "/oname=$PLUGINSDIR\avatar.bmp" "art\avatar.bmp"
+  File "/oname=$PLUGINSDIR\avatar_hello.bmp" "art\avatar_hello.bmp"
+  File "/oname=$PLUGINSDIR\avatar_done.bmp" "art\avatar_done.bmp"
 FunctionEnd
 
 Function un.onInit
