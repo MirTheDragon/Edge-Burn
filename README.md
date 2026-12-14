@@ -59,13 +59,14 @@ It's a native Windows program (its own window, no browser) and comes as a single
 ## Features
 
 ### Laser safety: arm before burn, watchdogs if anything fails
-Nothing that can switch the laser on is sent until you arm it, and arming means ticking that the machine
-is closed and everyone has goggles on, then **dragging the goggles onto her face**. There is no default
+Nothing that can switch the laser on is sent until you arm it. A red warning reminds you to close the machine and
+make sure everyone has laser goggles on, and arming means **dragging the goggles onto her face** along the
+arrow. There is no default
 button: Enter, Return and Space do nothing, and Esc cancels with the laser off. It asks before every job, every
 resume, every *continue* after HOLD, and every console command that could fire (M3/M4). Arming ends when the
 plate is finished (the laser is explicitly switched off), stopped, interrupted or disconnected, and on HOLD.
 
-<p><img src="docs/img/arm_dialog.png" width="460" alt="Laser safety dialog: two checks and the goggles slider"></p>
+<p><img src="docs/img/arm_dialog.png" width="460" alt="Laser safety dialog: red warning and the goggles slider"></p>
 
 If the software fails mid-job, watchdogs stop the laser:
 

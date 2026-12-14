@@ -7,8 +7,8 @@ from __future__ import annotations
 
 
 from PySide6.QtCore import Qt, QPointF, QRectF, QTimer, QVariantAnimation, QEasingCurve, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QFont, QPixmap
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox, QPushButton, QWidget,
+from PySide6.QtGui import QColor, QPainter, QPen, QFont, QPixmap, QPolygonF
+from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
                                QFrame)
 
 from . import theme
@@ -126,21 +126,29 @@ class GogglesSlider(QWidget):
         p.fillRect(self.rect(), QColor(theme.BG1))
         r = self._layer_rect()
         start, eyes = self._goggle_rect(0.0), self._goggle_rect(1.0)
-        # track under the slide
+        # the slide: a drawn arrow from the parked goggles towards her eyes
         y = start.bottom() + 14
-        p.setPen(QPen(QColor(theme.LINE), 2, Qt.DashLine))
-        p.drawLine(QPointF(eyes.right() + 10, y), QPointF(start.right(), y))
+        x0, x1 = eyes.right() + 14, start.right()
         f = QFont(self.font())
         f.setPointSizeF(9)
         p.setFont(f)
         if self.locked:
+            p.setPen(QPen(QColor(theme.LINE), 2, Qt.DashLine))
+            p.drawLine(QPointF(x0, y), QPointF(x1, y))
             msg, col = "LASER ARMED", QColor(theme.RED)
-        elif dim:
-            msg, col = "tick both checks first", QColor(theme.TEXT_DIM)
         else:
-            msg, col = "←  drag the goggles onto her face", QColor(theme.TEXT)
+            ac = QColor(theme.TEXT_DIM if dim else theme.SEL)
+            head = 12.0
+            p.setPen(QPen(ac, 3, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(x0 + head, y), QPointF(x1, y))
+            p.setPen(Qt.NoPen)
+            p.setBrush(ac)
+            p.drawPolygon(QPolygonF([QPointF(x0, y), QPointF(x0 + head * 1.4, y - head * 0.75),
+                                     QPointF(x0 + head * 1.4, y + head * 0.75)]))
+            p.setBrush(Qt.NoBrush)
+            msg, col = "drag the goggles onto her face", QColor(theme.TEXT_DIM if dim else theme.TEXT)
         p.setPen(col)
-        p.drawText(QRectF(eyes.right() + 10, y + 6, start.right() - eyes.right() - 10, 22), Qt.AlignCenter, msg)
+        p.drawText(QRectF(x0, y + 10, x1 - x0, 22), Qt.AlignCenter, msg)
         p.setOpacity(0.35 if dim else 1.0)
         p.drawPixmap(r, self.face, QRectF(self.face.rect()))
         p.drawPixmap(r.translated(self._offset(), 0), self.gog, QRectF(self.gog.rect()))
@@ -190,14 +198,12 @@ class ArmDialog(QDialog):
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         lay.addWidget(line)
-        self.c_lid = QCheckBox("The machine is closed (enclosure / lid shut), or the work area is clear")
-        self.c_eyes = QCheckBox("Everyone in the room is wearing laser goggles rated for this laser")
-        for c in (self.c_lid, self.c_eyes):
-            c.setFocusPolicy(Qt.NoFocus)             # mouse only
-            c.toggled.connect(self._checks)
-            lay.addWidget(c)
+        self.warning = QLabel("⚠  Close the machine (enclosure / lid shut) or clear the work area, and make sure "
+                              "everyone in the room is wearing laser goggles rated for this laser.")
+        self.warning.setWordWrap(True)
+        self.warning.setStyleSheet(f"color: {theme.RED}; font-size: 13px; font-weight: bold;")
+        lay.addWidget(self.warning)
         self.slider = GogglesSlider()
-        self.slider.setEnabled(False)
         self.slider.armed.connect(self.accept)
         lay.addWidget(self.slider)
         row = QHBoxLayout()
@@ -212,12 +218,6 @@ class ArmDialog(QDialog):
         self.cancel.clicked.connect(self.reject)
         row.addWidget(self.cancel)
         lay.addLayout(row)
-
-    def _checks(self):
-        ok = self.c_lid.isChecked() and self.c_eyes.isChecked()
-        self.slider.setEnabled(ok)
-        if not ok:
-            self.slider.reset()
 
     def keyPressEvent(self, e):
         # no keyboard way to arm: Enter / Return / Space do nothing; Esc cancels (laser off)
