@@ -47,10 +47,10 @@ def splash_pixmap(version):
     p.setRenderHint(QPainter.SmoothPixmapTransform)
     p.setPen(QPen(QColor("#6d0a14"), 2))
     p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 8, 8)
-    logo = QPixmap(os.path.join(ASSETS, "logo.png"))
+    logo = QPixmap(os.path.join(ASSETS, "logo_full.png"))
     if not logo.isNull():
-        lg = logo.scaledToHeight(118, Qt.SmoothTransformation)
-        p.drawPixmap(40, 44, lg)
+        lg = logo.scaledToHeight(124, Qt.SmoothTransformation)
+        p.drawPixmap(40 + (118 - lg.width()) // 2, 40, lg)
     f = QFont("Bahnschrift")
     f.setPointSize(34)
     f.setBold(True)

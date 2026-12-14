@@ -49,6 +49,10 @@ VIAddVersionKey "LegalCopyright" "${COMPANY}"
 !define MUI_HEADERIMAGE_BITMAP "art\header.bmp"
 !define MUI_HEADERIMAGE_UNBITMAP "art\header.bmp"
 !define MUI_ABORTWARNING
+; ---- dark mode: page backgrounds and text (MUI), the rest is recoloured per page in DarkPage below
+!define MUI_BGCOLOR 141418
+!define MUI_TEXTCOLOR E8E8EC
+!define MUI_FINISHPAGE_LINK_COLOR E3122B
 !define MUI_COMPONENTSPAGE_SMALLDESC
 
 ; ---- pages
@@ -56,29 +60,139 @@ VIAddVersionKey "LegalCopyright" "${COMPANY}"
 !define MUI_WELCOMEPAGE_TEXT "This installs Edge Burn ${VERSION}, laser control for GRBL machines over USB and WiFi.$\r$\n$\r$\nEverything it needs is included: no Python or other software has to be installed first.$\r$\n$\r$\nClick Next to choose where to install it."
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeShow
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Edge Burn will be installed in this folder. The default is Program Files; click Browse to pick any other folder."
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Choose shortcuts and options."
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
 !define MUI_FINISHPAGE_TITLE "Edge Burn is installed"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Edge Burn.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start Edge Burn now"
 !define MUI_FINISHPAGE_LINK "edgekinetica.com"
 !define MUI_FINISHPAGE_LINK_LOCATION "${URL}"
-!define MUI_FINISHPAGE_LINK_COLOR "E3122B"
 !insertmacro MUI_PAGE_FINISH
 
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.DarkPage
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "Edge Burn will be removed from this folder. Your settings, machine profiles, presets and layout files are kept."
 !insertmacro MUI_UNPAGE_CONFIRM
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.DarkPage
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+
+; ---- dark mode ------------------------------------------------------------------------------------------
+; Windows' own installer controls have no dark mode switch, so each page is recoloured when it is shown:
+; dark title bar (DWM), dark push buttons (the DarkMode_Explorer theme of Windows 10 1809+ / 11), dark
+; edit boxes, list and tree, a red progress bar, and light text on checkboxes and frames.
+!define DK_TEXT  0xE8E8EC
+!define DK_DIM   0x9A9AA3
+!define DK_PAGE  0x141418
+!define DK_FIELD 0x26262C
+!macro DARK_PAGE UN
+Function ${UN}DarkPage
+  Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  ; title bar: immersive dark mode (attribute 20 on Windows 10 20H1+ and 11, 19 on 1809–1909)
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4)'
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 19, *i 1, i 4)'
+  ; the frame around the pages and its buttons
+  SetCtlColors $HWNDPARENT ${DK_TEXT} ${DK_PAGE}
+  ${ForEach} $R1 1 3 + 1
+    GetDlgItem $R0 $HWNDPARENT $R1
+    System::Call 'uxtheme::SetWindowTheme(p R0, w "DarkMode_Explorer", p 0)'
+  ${Next}
+  GetDlgItem $R0 $HWNDPARENT 1028
+  SetCtlColors $R0 /BRANDING ${DK_DIM} ${DK_PAGE}
+  GetDlgItem $R0 $HWNDPARENT 1256
+  SetCtlColors $R0 /BRANDING ${DK_DIM} ${DK_PAGE}
+  ; header: the strip at the top of the inner pages
+  ${ForEach} $R1 1034 1039 + 1
+    GetDlgItem $R0 $HWNDPARENT $R1
+    SetCtlColors $R0 ${DK_TEXT} 0x141418
+  ${Next}
+  ; the page itself and everything on it
+  FindWindow $R0 "#32770" "" $HWNDPARENT
+  SetCtlColors $R0 ${DK_TEXT} ${DK_PAGE}
+  StrCpy $R1 0
+  loop:
+    FindWindow $R1 "" "" $R0 $R1
+    StrCmp $R1 0 done
+    System::Call 'user32::GetClassNameW(p R1, w .R2, i 64)'
+    StrCmp $R2 "Static" static
+    StrCmp $R2 "Button" button
+    StrCmp $R2 "Edit" edit
+    StrCmp $R2 "SysListView32" list
+    StrCmp $R2 "SysTreeView32" tree
+    StrCmp $R2 "msctls_progress32" progress
+    StrCmp $R2 "ComboBox" combo
+    StrCmp $R2 "SysLink" loop
+    Goto loop
+  static:
+    ; keep the red link and the welcome / finish bitmaps as they are
+    System::Call 'user32::GetWindowLongW(p R1, i -16) i .R3'
+    IntOp $R3 $R3 & 0x1F
+    IntCmp $R3 0x0E loop                       ; SS_BITMAP
+    SetCtlColors $R1 ${DK_TEXT} transparent
+    Goto loop
+  button:
+    System::Call 'user32::GetWindowLongW(p R1, i -16) i .R3'
+    IntOp $R3 $R3 & 0xF
+    IntCmp $R3 1 push push 0                   ; BS_PUSHBUTTON 0 / BS_DEFPUSHBUTTON 1
+    ; checkbox, radio, frame: the classic look is the only one whose text colour can be set
+    System::Call 'uxtheme::SetWindowTheme(p R1, w " ", w " ")'
+    SetCtlColors $R1 ${DK_TEXT} ${DK_PAGE}
+    Goto loop
+  push:
+    System::Call 'uxtheme::SetWindowTheme(p R1, w "DarkMode_Explorer", p 0)'
+    Goto loop
+  edit:
+    SetCtlColors $R1 ${DK_TEXT} ${DK_FIELD}
+    Goto loop
+  list:
+    System::Call 'uxtheme::SetWindowTheme(p R1, w "DarkMode_Explorer", p 0)'
+    SendMessage $R1 0x1001 0 0x00181414        ; LVM_SETBKCOLOR
+    SendMessage $R1 0x1026 0 0x00181414        ; LVM_SETTEXTBKCOLOR
+    SendMessage $R1 0x1024 0 0x00ECE8E8        ; LVM_SETTEXTCOLOR
+    Goto loop
+  tree:
+    System::Call 'uxtheme::SetWindowTheme(p R1, w "DarkMode_Explorer", p 0)'
+    SendMessage $R1 0x111D 0 0x00181414        ; TVM_SETBKCOLOR
+    SendMessage $R1 0x111E 0 0x00ECE8E8        ; TVM_SETTEXTCOLOR
+    Goto loop
+  progress:
+    System::Call 'uxtheme::SetWindowTheme(p R1, w " ", w " ")'
+    SendMessage $R1 0x0409 0 0x002B12E3        ; PBM_SETBARCOLOR: Edge Burn red
+    SendMessage $R1 0x2001 0 0x002C2626        ; PBM_SETBKCOLOR
+    Goto loop
+  combo:
+    System::Call 'uxtheme::SetWindowTheme(p R1, w "DarkMode_CFD", p 0)'
+    Goto loop
+  done:
+  ; links stay red (the finish page's edgekinetica.com)
+  StrCmp $mui.FinishPage.Link "" +2
+  SetCtlColors $mui.FinishPage.Link 0xE3122B 0x141418
+  System::Call 'user32::InvalidateRect(p $HWNDPARENT, p 0, i 1)'
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+!macroend
+!insertmacro DARK_PAGE ""
+!insertmacro DARK_PAGE "un."
+
 ; ---- welcome page: clickable edgekinetica.com
 Function WelcomeShow
+  Call DarkPage
   ${NSD_CreateLink} 120u 172u 180u 12u "Edge Kinetica  ·  edgekinetica.com"
   Pop $0
-  SetCtlColors $0 0xE3122B 0xFFFFFF
+  SetCtlColors $0 0xE3122B 0x141418
   ${NSD_OnClick} $0 OpenSite
 FunctionEnd
 

@@ -1490,12 +1490,12 @@ class MainWindow(QMainWindow):
         self._disc.show()
 
     def about(self):
-        logo = os.path.join(os.path.dirname(__file__), "assets", "logo.png").replace("\\", "/")
+        logo = os.path.join(os.path.dirname(__file__), "assets", "logo_full.png").replace("\\", "/")
         ek = os.path.join(os.path.dirname(__file__), "assets", "edgekinetica.png").replace("\\", "/")
         box = QMessageBox(self)
         box.setWindowTitle("About Edge Burn")
         box.setTextFormat(Qt.RichText)
-        box.setText(f"<img src='{logo}' width='84'><br><b style='font-size:15pt; color:{theme.RED}'>EDGE BURN</b>"
+        box.setText(f"<img src='{logo}' width='104'><br><b style='font-size:15pt; color:{theme.RED}'>EDGE BURN</b>"
                     f" v{VERSION}<br>Laser control for GRBL machines<br><br>by<br><img src='{ek}' width='230'><br>"
                     f"<a href='https://edgekinetica.com' style='color:{theme.RED_HOT}'>edgekinetica.com</a><br><br>"
                     f"<span style='color:{theme.TEXT_DIM}'>Drag shapes on the canvas, drag rows to change cut "

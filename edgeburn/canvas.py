@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import (QPainter, QPen, QColor, QPainterPath, QBrush, QFont, QTransform,
+from PySide6.QtGui import (QPixmap, QPainter, QPen, QColor, QPainterPath, QBrush, QFont, QTransform,
                            QPainterPathStroker, QRadialGradient)
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsPathItem
 
@@ -173,10 +173,30 @@ class Canvas(QGraphicsView):
         self.fit_anim.valueChanged.connect(lambda r: self.fitInView(r, Qt.KeepAspectRatio))
         import os as _os
         from PySide6.QtGui import QPixmap
-        self.watermark = QPixmap(_os.path.join(_os.path.dirname(__file__), "assets", "logo.png"))
+        self.watermark = QPixmap(_os.path.join(_os.path.dirname(__file__), "assets", "logo_full.png"))
+        self._wm_cache = {}
         self.scene_.selectionChanged.connect(self._sel_changed)
         self.scale(1, -1)               # machine Y up
         self._update_scene_rect()
+
+    def _watermark(self, side: int) -> QPixmap:
+        """The full logo for the empty canvas: in its own red in Night; in the theme's selection colour in
+        Studio, which keeps red off the canvas."""
+        key = (theme.NAME, side)
+        if key not in self._wm_cache:
+            pm = self.watermark.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            if getattr(theme, "STYLE_RED", ""):
+                from PySide6.QtGui import QPainter as _P
+                tinted = QPixmap(pm.size())
+                tinted.fill(Qt.transparent)
+                p = _P(tinted)
+                p.drawPixmap(0, 0, pm)
+                p.setCompositionMode(_P.CompositionMode_SourceIn)
+                p.fillRect(tinted.rect(), QColor(theme.SEL))
+                p.end()
+                pm = tinted
+            self._wm_cache = {key: pm}
+        return self._wm_cache[key]
 
     # ------------------------------------------------------------------ api
     def zoom(self) -> float:
@@ -621,7 +641,7 @@ class Canvas(QGraphicsView):
                 n += 1
         if not self.order and not self.watermark.isNull():
             side = int(min(vw, vh) * 0.32)
-            pm = self.watermark.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            pm = self._watermark(side)
             painter.setOpacity(0.10)
             painter.drawPixmap(int((vw - pm.width()) / 2), int((vh - pm.height()) / 2) - 20, pm)
             painter.setOpacity(1.0)
