@@ -25,7 +25,7 @@ RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 BrandingText "${APP} by ${COMPANY}  ·  edgekinetica.com"
-ShowInstDetails show
+ShowInstDetails hide          ; the loading bar is the main thing; "Show details" opens the log
 
 VIProductVersion "1.0.0.0"
 VIAddVersionKey "ProductName" "${APP}"
@@ -59,6 +59,7 @@ VIAddVersionKey "LegalCopyright" "${COMPANY}"
 !define MUI_WELCOMEPAGE_TITLE "Edge Burn by Edge Kinetica"
 !define MUI_WELCOMEPAGE_TEXT "This installs Edge Burn ${VERSION}, laser control for GRBL machines over USB and WiFi.$\r$\n$\r$\nEverything it needs is included: no Python or other software has to be installed first.$\r$\n$\r$\nClick Next to choose where to install it."
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE WelcomeLeave
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Edge Burn will be installed in this folder. The default is Program Files; click Browse to pick any other folder."
@@ -66,7 +67,7 @@ VIAddVersionKey "LegalCopyright" "${COMPANY}"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Choose shortcuts and options."
 !insertmacro MUI_PAGE_COMPONENTS
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW InstFilesShow
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
 !define MUI_FINISHPAGE_TITLE "Edge Burn is installed"
@@ -187,13 +188,89 @@ FunctionEnd
 !insertmacro DARK_PAGE ""
 !insertmacro DARK_PAGE "un."
 
-; ---- welcome page: clickable edgekinetica.com
+; ---- welcome page: the Edge Burn avatar waves hello -------------------------------------------------------
+; MUI's picture strip is 109u wide; she needs more room for the wave, so the page gets its own wider picture
+; (160u × 193u, the full page height) and the title and text move right.
+Var AvatarImg
+Var AvatarBmp
+Var WelcomeTitleFont
 Function WelcomeShow
   Call DarkPage
-  ${NSD_CreateLink} 120u 172u 180u 12u "Edge Kinetica  ·  edgekinetica.com"
+  ShowWindow $mui.WelcomePage.Image ${SW_HIDE}
+  ShowWindow $mui.WelcomePage.Title ${SW_HIDE}
+  ShowWindow $mui.WelcomePage.Text ${SW_HIDE}
+  ${NSD_CreateBitmap} 0u 0u 160u 193u ""
+  Pop $AvatarImg
+  ${NSD_SetStretchedImage} $AvatarImg "$PLUGINSDIR\avatar.bmp" $AvatarBmp
+  ${NSD_CreateLabel} 168u 10u 147u 28u "Edge Burn by Edge Kinetica"
+  Pop $0
+  CreateFont $WelcomeTitleFont "$(^Font)" "12" "700"
+  SendMessage $0 ${WM_SETFONT} $WelcomeTitleFont 0
+  SetCtlColors $0 0xE8E8EC 0x141418
+  ${NSD_CreateLabel} 168u 44u 147u 120u "Hi! This installs Edge Burn ${VERSION}, laser control for GRBL machines over USB and WiFi.$\r$\n$\r$\nEverything it needs is included: no Python or other software has to be installed first.$\r$\n$\r$\nClick Next to choose where to install it."
+  Pop $0
+  SetCtlColors $0 0xE8E8EC 0x141418
+  ${NSD_CreateLink} 168u 174u 147u 12u "edgekinetica.com"
   Pop $0
   SetCtlColors $0 0xE3122B 0x141418
   ${NSD_OnClick} $0 OpenSite
+FunctionEnd
+
+Function WelcomeLeave
+  ${NSD_FreeImage} $AvatarBmp
+FunctionEnd
+
+; ---- installing page: a big Edge Burn red loading bar ------------------------------------------------------
+Function InstFilesShow
+  Call DarkPage
+  FindWindow $R0 "#32770" "" $HWNDPARENT
+  GetDlgItem $R1 $R0 1004
+  System::Call '*(i, i, i, i) p .R9'
+  System::Call 'user32::GetWindowRect(p R1, p R9)'
+  System::Call 'user32::MapWindowPoints(p 0, p R0, p R9, i 2)'
+  System::Call '*$R9(i .R2, i .R3, i .R4, i .R5)'
+  IntOp $R4 $R4 - $R2                          ; width
+  IntOp $R6 $R5 - $R3                          ; old height
+  IntOp $R7 $R6 * 2                            ; twice as tall
+  IntOp $R8 $R7 - $R6                          ; how far everything below moves down
+  System::Call 'user32::SetWindowPos(p R1, p 0, i R2, i R3, i R4, i R7, i 0x14)'
+  Push 1027                                    ; "Show details" button: down
+  Push 0
+  Call MoveDown
+  Push 1016                                    ; the log: down, and shorter by the same amount
+  Push 1
+  Call MoveDown
+  System::Free $R9
+FunctionEnd
+
+; move control (id) of the page $R0 down by $R8 pixels; shrink=1 also makes it that much shorter (uses $R9)
+Function MoveDown
+  Exch $1                                      ; shrink
+  Exch
+  Exch $2                                      ; id
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  GetDlgItem $7 $R0 $2
+  System::Call 'user32::GetWindowRect(p r7, p R9)'
+  System::Call 'user32::MapWindowPoints(p 0, p R0, p R9, i 2)'
+  System::Call '*$R9(i .r3, i .r4, i .r5, i .r6)'
+  IntOp $5 $5 - $3
+  IntOp $6 $6 - $4
+  IntOp $4 $4 + $R8
+  ${If} $1 == 1
+    IntOp $6 $6 - $R8
+  ${EndIf}
+  System::Call 'user32::SetWindowPos(p r7, p 0, i r3, i r4, i r5, i r6, i 0x14)'
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
 FunctionEnd
 
 Function OpenSite
@@ -207,6 +284,8 @@ Function .onInit
   ${EndIf}
   SetRegView 64
   SetShellVarContext all
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\avatar.bmp" "art\avatar.bmp"
 FunctionEnd
 
 Function un.onInit
