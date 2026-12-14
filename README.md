@@ -29,7 +29,7 @@ burns**, and around **not losing a plate** when something goes wrong mid-cut:
 - **Cut parts to size:** kerf compensation puts the beam on the right side of the line, so parts and holes come
   out at their drawn size. Overcut makes sure every loop closes.
 - **Arm before it burns:** the laser can only switch on after you confirm that the machine is closed and
-  goggles are on, by sliding the goggles onto a face. Watchdogs stop the laser if the software freezes or crashes.
+  goggles are on, by sliding the goggles onto the Edge Burn avatar's face. Watchdogs stop the laser if the software freezes or crashes.
 - **Stream safely:** a cable dropout or WiFi glitch is detected, the job stops cleanly, and it **resumes from the
   exact point it stopped**, with the laser off on the way there.
 - **Find the laser automatically:** over USB or WiFi, including a network-wide "Discover lasers" scan and one-click
@@ -60,7 +60,7 @@ It's a native Windows program (its own window, no browser) and comes as a single
 
 ### Laser safety: arm before burn, watchdogs if anything fails
 Nothing that can switch the laser on is sent until you arm it, and arming means ticking that the machine
-is closed and everyone has goggles on, then **dragging the goggles onto the face**. There is no default
+is closed and everyone has goggles on, then **dragging the goggles onto her face**. There is no default
 button: Enter, Return and Space do nothing, and Esc cancels with the laser off. It asks before every job, every
 resume, every *continue* after HOLD, and every console command that could fire (M3/M4). Arming ends when the
 plate is finished (the laser is explicitly switched off), stopped, interrupted or disconnected, and on HOLD.
