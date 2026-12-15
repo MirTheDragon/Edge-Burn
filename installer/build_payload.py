@@ -100,7 +100,9 @@ os.makedirs(APP)
 shutil.copy2(os.path.join(ROOT, "main.py"), APP)
 shutil.copytree(os.path.join(ROOT, "edgeburn"), os.path.join(APP, "edgeburn"),
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-for doc in ("README.md", "SIMULATION.md", "LINK_TEST.md", "UI_TEST.md"):
+if os.path.isdir(os.path.join(ROOT, "docs")):   # the handbook (markdown + its screenshots)
+    shutil.copytree(os.path.join(ROOT, "docs"), os.path.join(APP, "docs"))
+for doc in ("README.md", "CHANGELOG.md", "SIMULATION.md", "LINK_TEST.md", "UI_TEST.md"):
     if os.path.exists(os.path.join(ROOT, doc)):
         shutil.copy2(os.path.join(ROOT, doc), APP)
 shutil.copy2(LAUNCHER, os.path.join(STAGE, "Edge Burn.exe"))
