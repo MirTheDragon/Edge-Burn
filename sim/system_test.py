@@ -1,7 +1,7 @@
 """Full system test: every test suite, the auto-order regression, the crash matrix, the huge-file stress test
 and (optionally) the benchmark, with one summary report.
 
-    python sim/system_test.py                  everything except the benchmark (~45 min on a 2-core machine)
+    python sim/system_test.py                  everything except the benchmark (~30 min on a 2-core machine)
     python sim/system_test.py --bench          … and the benchmark
     python sim/system_test.py --quick          small stress files, skip the slowest parts (~15 min)
     python sim/system_test.py crash stress     only the parts whose name contains one of these words
