@@ -377,9 +377,11 @@ def contains(outer: Shape, inner: Shape) -> bool:
 
 def auto_order(shapes: list[Shape], presets: dict[str, Preset], mode: str = "bottom_rl",
                engrave_first: bool = True, band: float = 25.0) -> list[Shape]:
-    """Spatial sweep in the chosen direction, with two hard rules:
+    """Spatial sweep in the chosen direction, with these rules, in this order:
     1. a shape is never cut before every shape inside it is done (parts can't drop or shift early);
-    2. optionally, all fill-engraving runs before any line work."""
+    2. optionally, all fill-engraving runs before any line work;
+    3. among the shapes that are free to go, lower style priority ("Order" in the style editor) runs first,
+       so e.g. Score (20) comes before Cut (40)."""
     if not shapes:
         return []
     inside: dict[str, set] = {s.id: set() for s in shapes}     # s.id -> ids of shapes inside s
@@ -390,7 +392,7 @@ def auto_order(shapes: list[Shape], presets: dict[str, Preset], mode: str = "bot
 
     def group(s):
         p = presets.get(s.preset)
-        return 0 if (engrave_first and p and p.mode == "fill") else 1
+        return (0 if (engrave_first and p and p.mode == "fill") else 1, p.priority if p else 50)
 
     def sweep_key(s):
         b = s.bbox() or (0, 0, 0, 0)

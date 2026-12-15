@@ -28,8 +28,9 @@ burns**, and around **not losing a plate** when something goes wrong mid-cut:
   head leave the bed.
 - **Cut parts to size:** kerf compensation puts the beam on the right side of the line, so parts and holes come
   out at their drawn size. Overcut makes sure every loop closes.
-- **Arm before it burns:** the laser can only switch on after you confirm that the machine is closed and
-  goggles are on, by sliding the goggles onto the Edge Burn avatar's face. Watchdogs stop the laser if the software freezes or crashes.
+- **Arm before it burns:** the laser can only switch on after a red warning to close the machine and put goggles on,
+  and a deliberate drag of the goggles onto the Edge Burn avatar's face. Watchdogs stop the laser if the software
+  freezes or crashes.
 - **Stream safely:** a cable dropout or WiFi glitch is detected, the job stops cleanly, and it **resumes from the
   exact point it stopped**, with the laser off on the way there.
 - **Find the laser automatically:** over USB or WiFi, including a network-wide "Discover lasers" scan and one-click
@@ -39,6 +40,14 @@ burns**, and around **not losing a plate** when something goes wrong mid-cut:
   export, sounds and your own keyboard shortcuts.
 
 It's a native Windows program (its own window, no browser) and comes as a single-file installer.
+
+> **📖 Full documentation: the [Edge Burn handbook](docs/README.md)**, from installing and a step-by-step
+> [first test on your laser](docs/02-first-test-on-your-laser.md) to the [G-code reference](docs/08-gcode-reference.md)
+> and the [developer guide](docs/10-developer-guide.md). What changed in each version: [CHANGELOG](CHANGELOG.md).
+>
+> **Status:** tested extensively against a simulated GRBL laser (300+ automated checks, 17 link-failure scenarios),
+> not yet on a real machine. Please follow the [first-test checklist](docs/02-first-test-on-your-laser.md) for your
+> first session.
 
 ---
 
@@ -53,6 +62,7 @@ It's a native Windows program (its own window, no browser) and comes as a single
   [bed check](#bed-check) · [failsafes](#streaming-failsafes) · [Discover lasers](#discover-lasers) ·
   [project explorer](#project-explorer) · [numpad jog](#numpad-jog) · [files](#files-and-settings)
 - [Testing](#testing) · [Building](#building-from-source) · [Project layout](#project-layout) · [Credits](#credits)
+- **[Handbook](docs/README.md)** · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -451,12 +461,12 @@ Everything below runs headless; no laser is needed.
 | `python sim/ui_test.py sim/ui_project` | drives the whole window with mouse and keyboard: 50 checks, frame times, a video |
 | `python sim/layers_menu_test.py` | layers, grouping, ungrouping, right-click menus, styles and group and style colours in canvas, list and preview: 42 checks |
 | `python sim/laser_safety_test.py` | arming gate, job-end laser off, idle monitor, and the freeze / crash watchdogs against the laser simulator over WiFi and USB: 32 checks |
-| `python sim/arm_dialog_test.py` | the goggles dialog can only be confirmed by a mouse drag: 13 checks |
+| `python sim/arm_dialog_test.py` | the laser-on prompt can only be confirmed by a mouse drag; no checkboxes, a red warning: 11 checks |
 | `python sim/theme_test.py` | Night ⇄ Studio switch, live and remembered, file cards in the same colours, no red in Studio's content: 26 checks |
 | `python sim/stream_view_test.py` | the rolling G-code stream: right line and colour in the preview, a run and after a resume: 19 checks |
 | `python sim/gcode_open_test.py` | opening G-code files (modal lines, G2/G3 and R arcs, inches, G91), the test pattern generators, and running an imported file on the simulated laser through a WiFi drop and resume: 35 checks |
 | `python sim/custom_buttons_test.py` | custom buttons on the simulated laser: two-state, placeholders, enable rules, the laser-on prompt for buttons that fire, import / export: 15 checks |
-| `python sim/run_from_test.py` | run from an object and from a line, move-laser-here, and auto-cooling (automatic, ask, and declined then RESUME), all with complete, clean plates: 19 checks |
+| `python sim/run_from_test.py` | run from an object and from a line, move-laser-here, and auto-cooling (automatic, ask, and declined then RESUME), all with complete, clean plates: 20 checks |
 | `python sim/extras_test.py` | laser usage counter, $$ export / import, sounds, keyboard shortcut editor: 21 checks |
 | `python sim/run_failures.py` | the real streamer against a simulated GRBL over modelled USB and WiFi links, through 17 failure scenarios → [SIMULATION.md](SIMULATION.md) |
 | `python sim/e2e_wifi_test.py` | the whole app against a simulated WiFi laser that drops the connection mid-job |
