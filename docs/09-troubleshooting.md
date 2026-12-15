@@ -22,9 +22,10 @@
 
 ## Jobs
 
-**"too detailed: about N points (Edge Burn's limit is 2,500,000)"** — the file would need GBs of memory. Simplify
+**"too detailed: about N points (Edge Burn's limit is 1,000,000)"** (or *separate shapes*, or *lines*) — the file would need GBs of memory. Simplify
 it (Inkscape: *Path ▸ Simplify*, or fewer nodes when tracing a bitmap) or split it into several files. For G-code
-files the limit counts lines. You can raise `max_points` in `app.json` if your PC has plenty of memory.
+files the limit counts lines. You can raise `max_points` / `max_gcode_lines` in `app.json` if your PC has plenty of
+memory; expect opening such files to take minutes.
 
 **"Opening a file waits until the job has finished"** — on purpose: loading a big file can freeze the window, and a
 frozen window makes the watchdog stop the cut. Open it after the job, or stop the job first.

@@ -22,9 +22,10 @@ covers everything from opening a file to a checked, previewed job.
 - Inkscape **layers** become layers, with their names, hidden state and locks. Groups are kept.
 - New shapes get the profile's *Default preset for imports*, usually **Cut**.
 - Files saved by Edge Burn reopen exactly as saved, with styles, cut order and every group.
-- **Size limit:** files that would need more than **2.5 million points** are refused with a message saying how
-  many they need (each point costs about 1 KB of memory while importing). Simplify them in your design program
-  (Inkscape: *Path ▸ Simplify*) or split them. The limit is `max_points` in `app.json`.
+- **Size limits:** files that would need more than **1 million points**, or that have more than **30,000 separate
+  shapes**, are refused with a message saying how many they have (each point costs over 1 KB of memory in the
+  editor). Simplify them in your design program (Inkscape: *Path ▸ Simplify*, *Path ▸ Combine*) or split them. The
+  limit is `max_points` in `app.json` (the shape limit scales with it).
 - Opening a file **waits until a running job has finished** ([why](03-laser-safety.md#while-a-job-runs-the-window-stays-light)).
 
 ### The Files tab (project explorer)

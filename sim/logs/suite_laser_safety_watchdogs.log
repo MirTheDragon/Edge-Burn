@@ -1,12 +1,12 @@
 PASS connected to the simulated laser
 PASS no arming hook → job refused
 PASS operator cancels the goggles dialog → job refused
-PASS …and the laser never came on  ({'burns': 0, 'spindle': 5, 'S': 0.0, 'state': 'Idle'}[[1.1892135819998657, 'reset']])
+PASS …and the laser never came on  ({'burns': 0, 'spindle': 5, 'S': 0.0, 'state': 'Idle'}[[1.2256500280000182, 'reset']])
 PASS operator arms → job starts
 PASS laser burning
 PASS HOLD disarms
 PASS continue after HOLD asks again; refusing keeps it held
-PASS …no burning while held  (91 → 91)
+PASS …no burning while held  (188 → 188)
 PASS arming again continues the job
 PASS job finishes
 PASS plate finished → laser off (M5) and disarmed  (spindle M5, last events ['M4', 'hold', 'M5'])
@@ -18,24 +18,24 @@ PASS …controller has the laser enabled
 PASS console 'M5' → laser off and disarmed
 PASS …controller laser off
 PASS idle monitor: laser on with no job → switched off
-PASS WiFi: frozen UI → watchdog thread sends hold + reset  ({'burn_after_freeze_s': 1.8, 'hold_after_s': 2.32, 'reset': True, 'tripped': True})
-PASS WiFi: laser dark within 3 s of the freeze  ({'burn_after_freeze_s': 1.8, 'hold_after_s': 2.32, 'reset': True, 'tripped': True})
+PASS WiFi: frozen UI → watchdog thread sends hold + reset  ({'burn_after_freeze_s': 1.81, 'hold_after_s': 2.22, 'reset': True, 'tripped': True})
+PASS WiFi: laser dark within 3 s of the freeze  ({'burn_after_freeze_s': 1.81, 'hold_after_s': 2.22, 'reset': True, 'tripped': True})
 PASS WiFi: without the thread, M4 + lookahead cap still end burning (slower)  ({'burn_after_freeze_s': 1.61, 'hold_after_s': None, 'reset': False, 'tripped': False})
-PASS USB: frozen UI → watchdog thread sends hold + reset  ({'burn_after_freeze_s': 1.77, 'hold_after_s': 2.23, 'reset': True, 'tripped': True})
-PASS USB: laser dark within 3 s of the freeze  ({'burn_after_freeze_s': 1.77, 'hold_after_s': 2.23, 'reset': True, 'tripped': True})
-PASS USB: without the thread, M4 + lookahead cap still end burning (slower)  ({'burn_after_freeze_s': 1.57, 'hold_after_s': None, 'reset': False, 'tripped': False})
-PASS WiFi: app killed mid-job → watchdog process resets the controller  ({'crashed': True, 'burn_after_crash_s': 0.28, 'reset_after_s': 0.68, 'spindle_end': 5})
-PASS WiFi: laser dark within 1.5 s of the crash, laser left off (M5)  ({'crashed': True, 'burn_after_crash_s': 0.28, 'reset_after_s': 0.68, 'spindle_end': 5})
-PASS WiFi: without the process, M4 + lookahead cap end burning on their own  ({'crashed': True, 'burn_after_crash_s': 1.73, 'reset_after_s': None, 'spindle_end': 4})
-PASS USB: app killed mid-job → watchdog process resets the controller  ({'crashed': True, 'burn_after_crash_s': 0.29, 'reset_after_s': 0.7, 'spindle_end': 5})
-PASS USB: laser dark within 1.5 s of the crash, laser left off (M5)  ({'crashed': True, 'burn_after_crash_s': 0.29, 'reset_after_s': 0.7, 'spindle_end': 5})
-PASS USB: without the process, M4 + lookahead cap end burning on their own  ({'crashed': True, 'burn_after_crash_s': 1.69, 'reset_after_s': None, 'spindle_end': 4})
+PASS USB: frozen UI → watchdog thread sends hold + reset  ({'burn_after_freeze_s': 1.8, 'hold_after_s': 2.22, 'reset': True, 'tripped': True})
+PASS USB: laser dark within 3 s of the freeze  ({'burn_after_freeze_s': 1.8, 'hold_after_s': 2.22, 'reset': True, 'tripped': True})
+PASS USB: without the thread, M4 + lookahead cap still end burning (slower)  ({'burn_after_freeze_s': 1.79, 'hold_after_s': None, 'reset': False, 'tripped': False})
+PASS WiFi: app killed mid-job → watchdog process resets the controller  ({'crashed': True, 'burn_after_crash_s': 0.25, 'reset_after_s': 0.66, 'spindle_end': 5})
+PASS WiFi: laser dark within 1.5 s of the crash, laser left off (M5)  ({'crashed': True, 'burn_after_crash_s': 0.25, 'reset_after_s': 0.66, 'spindle_end': 5})
+PASS WiFi: without the process, M4 + lookahead cap end burning on their own  ({'crashed': True, 'burn_after_crash_s': 2.47, 'reset_after_s': None, 'spindle_end': 4})
+PASS USB: app killed mid-job → watchdog process resets the controller  ({'crashed': True, 'burn_after_crash_s': 0.28, 'reset_after_s': 0.69, 'spindle_end': 5})
+PASS USB: laser dark within 1.5 s of the crash, laser left off (M5)  ({'crashed': True, 'burn_after_crash_s': 0.28, 'reset_after_s': 0.69, 'spindle_end': 5})
+PASS USB: without the process, M4 + lookahead cap end burning on their own  ({'crashed': True, 'burn_after_crash_s': 2.48, 'reset_after_s': None, 'spindle_end': 4})
 
 Summary — seconds the laser kept burning after the failure:
 failure                 with watchdog  machine-side only
-UI freeze (WiFi)                 1.80               1.61
-UI freeze (USB)                  1.77               1.57
-App killed (WiFi)                0.28               1.73
-App killed (USB)                 0.29               1.69
+UI freeze (WiFi)                 1.81               1.61
+UI freeze (USB)                  1.80               1.79
+App killed (WiFi)                0.25               2.47
+App killed (USB)                 0.28               2.48
 
 32 checks passed  (linux, Python 3.13.18)

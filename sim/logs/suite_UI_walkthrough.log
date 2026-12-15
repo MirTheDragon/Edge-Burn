@@ -31,7 +31,7 @@ PASS left panel slides closed
 
 == …and the layers panel
 PASS layers panel slides closed
-PASS canvas takes the freed space  (canvas 1642 px)
+PASS canvas takes the freed space  (canvas 1638 px)
 
 == Bring both panels back (keyboard Ctrl+[ and Ctrl+])
 PASS panels restored to full width
@@ -104,27 +104,27 @@ PASS layers panel slide is smooth  (16 frames in 240 ms)
 == Explorer scroll + thumbnails for the whole folder
 | animation | frames | median | 95th pct | max |
 |---|---|---|---|---|
-| preview 5× frame | 74 | 9.5 | 12.0 | 13.1 |
-| preview 10× frame | 79 | 10.5 | 13.3 | 14.5 |
-| left panel slide | 8 | 11.2 | 15.8 | 17.3 |
-| right panel slide | 8 | 14.9 | 17.9 | 20.1 |
-| both panels slide in | 5 | 23.1 | 27.1 | 27.8 |
-| left panel slide (real speed) | 35 | 11.3 | 13.2 | 14.0 |
-| layers panel slide (real speed) | 32 | 9.3 | 11.4 | 12.5 |
-| explorer scroll | 38 | 1.7 | 3.6 | 5.1 |
+| preview 5× frame | 74 | 11.3 | 14.7 | 19.8 |
+| preview 10× frame | 79 | 11.7 | 16.2 | 19.1 |
+| left panel slide | 7 | 15.9 | 20.1 | 21.1 |
+| right panel slide | 7 | 14.4 | 20.6 | 21.7 |
+| both panels slide in | 4 | 25.4 | 25.5 | 26.9 |
+| left panel slide (real speed) | 55 | 8.1 | 15.4 | 16.7 |
+| layers panel slide (real speed) | 38 | 10.6 | 13.5 | 15.0 |
+| explorer scroll | 38 | 1.8 | 2.7 | 3.5 |
 
 A frame budget of 16.7 ms is 60 fps. These numbers come from software rendering in a headless test VM (no GPU), so a Windows desktop will normally be faster.
-video: /home/claude/edge-burn/ui_test_out/ui_test.mp4 frames: 858
+video: /home/claude/edge-burn/ui_test_out/ui_test.mp4 frames: 826
 eSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
 This plugin does not support raise()
-This plugin does not support propagateSizeHints()
-This plugin does not support propagateSizeHints()
-This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()

@@ -294,18 +294,28 @@ class Scanner(QObject):
         self.progress.emit(f"sweeping {len(targets)} WiFi addresses (ports {', '.join(map(str, GRBL_TCP_PORTS))})…")
         self.open_hosts = []
         self.pending = len(targets) * len(GRBL_TCP_PORTS)
-        for h in targets:
-            for pt in GRBL_TCP_PORTS:
-                if self._excluded({"kind": "wifi", "host": h, "tcp_port": pt}):
-                    self.pending -= 1
-                    continue
-                s = QTcpSocket(self)
-                s.connected.connect(lambda s=s, h=h, pt=pt: self._sweep_hit(s, (h, pt)))
-                s.errorOccurred.connect(lambda _e, s=s: self._sweep_miss(s))
-                QTimer.singleShot(1200, lambda s=s: self._sweep_miss(s))
-                s.connectToHost(h, pt)
-                self.sockets.append(s)
-        if self.pending == 0:
+        # open the sockets a batch per event-loop turn: one long loop of Qt calls freezes the window when a
+        # background thread competes for Python's lock (each call can wait for a hand-over)
+        self._sweep_todo = [(h, pt) for h in targets for pt in GRBL_TCP_PORTS]
+        self._sweep_batch()
+
+    def _sweep_batch(self):
+        if not self.active:
+            return
+        batch, self._sweep_todo = self._sweep_todo[:16], self._sweep_todo[16:]
+        for h, pt in batch:
+            if self._excluded({"kind": "wifi", "host": h, "tcp_port": pt}):
+                self.pending -= 1
+                continue
+            s = QTcpSocket(self)
+            s.connected.connect(lambda s=s, h=h, pt=pt: self._sweep_hit(s, (h, pt)))
+            s.errorOccurred.connect(lambda _e, s=s: self._sweep_miss(s))
+            QTimer.singleShot(1200, lambda s=s: self._sweep_miss(s))
+            s.connectToHost(h, pt)
+            self.sockets.append(s)
+        if self._sweep_todo:
+            QTimer.singleShot(0, self._sweep_batch)
+        elif self.pending == 0:
             self._finish()
 
     def _sweep_hit(self, s, h):

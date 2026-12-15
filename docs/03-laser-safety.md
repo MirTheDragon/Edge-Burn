@@ -62,15 +62,17 @@ Every line goes through one choke point before it reaches the laser:
 | Edge Burn **freezes completely** (every thread stops, or it hangs inside native code) | the watchdog process | the heartbeat stops: after 4 s it sends the stop sequence. Over USB it can only do that once the frozen app lets go of the port (Windows locks COM ports to one program), so here the machine side below ends burning, and Edge Burn's own watchdog thread stops the job the moment the app wakes up | under 5 s |
 | The **watchdog process** itself is killed or crashes | Edge Burn | starts a new one within a second and tells it about the running job | — |
 | An **unhandled error** in Edge Burn during a job | the error handler | sends the stop sequence before showing the error | immediately |
-| You **close** Edge Burn, or Windows **shuts down / logs off** | the app's exit hooks | laser off and disconnect before exiting | immediately |
+| Windows **shuts down / logs off** | the app's session-end hook | laser off before Windows ends the process | immediately |
 | The laser reports it's **on with no job running** | the idle monitor (reads the `A:S`/`A:C` field of GRBL's status) | sends `M5` and tells you | under 2 s |
-| The **PC dies** outright, or the cable is pulled | nothing on the PC can act | GRBL **laser mode** (`$32=1`): the beam is off whenever the head stops, and Edge Burn never queues more than about 3 s of moves | about 3 s |
+| The **PC dies** outright, or the cable is pulled | nothing on the PC can act | GRBL **laser mode** (`$32=1`): the beam is off whenever the head stops; Edge Burn never queues more than about 3 s of moves and splits burn moves into pieces of at most 1 s. (G-code files from other programs run as written: a long move in one of those runs to its end) | about 3 s |
+| Edge Burn **wakes up** after freezing mid-job | Edge Burn, before it streams anything more | stops the job (feed hold, reset, `M5`) and keeps it resumable, instead of carrying on unsupervised | — |
+| You **close** Edge Burn or **disconnect** during a job or while it's still stopping | the exit / disconnect path | writes feed hold, reset, `M5` straight to the link before the connection closes, so nothing stays queued in the controller | immediately |
 
 The last line is why `$32=1` matters. With laser mode off, a job cut short leaves the laser at its last power
 until the controller is reset.
 
 Every row is tested on every update by the **crash matrix** (`sim/crash_matrix_test.py`): the real Edge Burn is
-crashed, killed, frozen and closed mid-cut on the simulated laser in 23 ways, over WiFi and USB, and the simulated
+crashed, killed, frozen and closed mid-cut on the simulated laser in 25 ways, over WiFi and USB, and the simulated
 controller measures how long the laser kept burning. Latest results: [CRASH_MATRIX.md](../CRASH_MATRIX.md).
 
 The watchdog process writes everything it does to `%USERPROFILE%\.edge_burn\watchdog.log`. The setting
@@ -80,7 +82,8 @@ The watchdog process writes everything it does to `%USERPROFILE%\.edge_burn\watc
 
 ## Streaming safety
 These protect the cut itself rather than the beam:
-- **Lookahead cap:** the controller is never more than about 3 s of motion ahead of Edge Burn. That bounds what runs
+- **Lookahead cap:** the controller is never more than about 3 s of motion ahead of Edge Burn (burn moves longer than
+  1 s are split, so one long line can't break this). That bounds what runs
   unsupervised after a dropout.
 - **Clean stop:** on an error or alarm, Edge Burn holds, waits for the head to stop, resets, and never skips a line.
 - **Position check:** if the controller was reset (power glitch, USB auto-reset), resume waits for homing or your
@@ -99,7 +102,7 @@ that could freeze it:
   file can take many seconds.
 - **File-card previews pause** ("preview after the job") and are made once the laser is off.
 - **Edits don't recompile** the job until it has finished: the running job keeps its own G-code and progress view.
-- **Big designs draw batched**: from 400 shapes the canvas draws them as one cached picture, so the moving laser
+- **Big designs draw batched**: from 400 shapes (or 60,000 points) the canvas draws them as one cached picture, so the moving laser
   head costs the same with 50,000 shapes as with 50.
 
 ---

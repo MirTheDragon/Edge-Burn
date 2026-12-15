@@ -1,0 +1,295 @@
+{
+ "startup": {
+  "window_ready_s": 0.88,
+  "memory_mb": 114
+ },
+ "pipeline": [
+  {
+   "shapes": 100,
+   "points": 1696,
+   "import_s": 0.028,
+   "repair_s": 0.002,
+   "order_s": 0.001,
+   "gcode_s": 0.005,
+   "gcode_kerf_s": 0.018,
+   "gcode_fill10pct_s": 0.016,
+   "program_s": 0.004,
+   "lines": 1775,
+   "lines_per_s": 326647
+  },
+  {
+   "shapes": 1000,
+   "points": 18224,
+   "import_s": 0.191,
+   "repair_s": 0.022,
+   "order_s": 0.007,
+   "gcode_s": 0.061,
+   "gcode_kerf_s": 0.171,
+   "gcode_fill10pct_s": 0.169,
+   "program_s": 0.036,
+   "lines": 18935,
+   "lines_per_s": 311721
+  },
+  {
+   "shapes": 10000,
+   "points": 181630,
+   "import_s": 2.035,
+   "repair_s": 0.305,
+   "order_s": 0.095,
+   "gcode_s": 0.815,
+   "gcode_kerf_s": 2.176,
+   "gcode_fill10pct_s": 2.218,
+   "program_s": 0.311,
+   "lines": 188623,
+   "lines_per_s": 231348
+  }
+ ],
+ "curves": {
+  "segments": 2000,
+  "points": 233898,
+  "flatten_s": 0.924,
+  "points_per_s": 253042,
+  "eval_speedup_vs_svgelements": 43.1
+ },
+ "gcode_import": {
+  "lines": 300000,
+  "seconds": 2.44,
+  "lines_per_s": 122918
+ },
+ "streaming": [
+  {
+   "link": "usb",
+   "segment_mm": 0.05,
+   "feed": 1500,
+   "segments": 4000,
+   "needed_lines_per_s": 500,
+   "achieved_lines_per_s": 430,
+   "speed_pct": 93,
+   "starved_s": 0,
+   "sim_wall_s": 0.13,
+   "cpu_s": 0.13
+  },
+  {
+   "link": "usb",
+   "segment_mm": 0.1,
+   "feed": 1500,
+   "segments": 2000,
+   "needed_lines_per_s": 250,
+   "achieved_lines_per_s": 215,
+   "speed_pct": 93,
+   "starved_s": 0,
+   "sim_wall_s": 0.08,
+   "cpu_s": 0.08
+  },
+  {
+   "link": "usb",
+   "segment_mm": 0.25,
+   "feed": 1500,
+   "segments": 800,
+   "needed_lines_per_s": 100,
+   "achieved_lines_per_s": 86,
+   "speed_pct": 93,
+   "starved_s": 0,
+   "sim_wall_s": 0.05,
+   "cpu_s": 0.05
+  },
+  {
+   "link": "usb",
+   "segment_mm": 1.0,
+   "feed": 1500,
+   "segments": 200,
+   "needed_lines_per_s": 25,
+   "achieved_lines_per_s": 22,
+   "speed_pct": 93,
+   "starved_s": 0,
+   "sim_wall_s": 0.03,
+   "cpu_s": 0.03
+  },
+  {
+   "link": "usb",
+   "segment_mm": 0.05,
+   "feed": 6000,
+   "segments": 16000,
+   "needed_lines_per_s": 2000,
+   "achieved_lines_per_s": 694,
+   "speed_pct": 36,
+   "starved_s": 21.99,
+   "sim_wall_s": 0.46,
+   "cpu_s": 0.45
+  },
+  {
+   "link": "usb",
+   "segment_mm": 0.1,
+   "feed": 6000,
+   "segments": 8000,
+   "needed_lines_per_s": 1000,
+   "achieved_lines_per_s": 721,
+   "speed_pct": 75,
+   "starved_s": 10.0,
+   "sim_wall_s": 0.23,
+   "cpu_s": 0.22
+  },
+  {
+   "link": "usb",
+   "segment_mm": 0.25,
+   "feed": 6000,
+   "segments": 3200,
+   "needed_lines_per_s": 400,
+   "achieved_lines_per_s": 352,
+   "speed_pct": 91,
+   "starved_s": 0,
+   "sim_wall_s": 0.11,
+   "cpu_s": 0.11
+  },
+  {
+   "link": "usb",
+   "segment_mm": 1.0,
+   "feed": 6000,
+   "segments": 800,
+   "needed_lines_per_s": 100,
+   "achieved_lines_per_s": 88,
+   "speed_pct": 92,
+   "starved_s": 0,
+   "sim_wall_s": 0.05,
+   "cpu_s": 0.05
+  },
+  {
+   "link": "wifi",
+   "segment_mm": 0.05,
+   "feed": 1500,
+   "segments": 4000,
+   "needed_lines_per_s": 500,
+   "achieved_lines_per_s": 131,
+   "speed_pct": 28,
+   "starved_s": 23.89,
+   "sim_wall_s": 0.12,
+   "cpu_s": 0.12
+  },
+  {
+   "link": "wifi",
+   "segment_mm": 0.1,
+   "feed": 1500,
+   "segments": 2000,
+   "needed_lines_per_s": 250,
+   "achieved_lines_per_s": 133,
+   "speed_pct": 57,
+   "starved_s": 6.4,
+   "sim_wall_s": 0.06,
+   "cpu_s": 0.06
+  },
+  {
+   "link": "wifi",
+   "segment_mm": 0.25,
+   "feed": 1500,
+   "segments": 800,
+   "needed_lines_per_s": 100,
+   "achieved_lines_per_s": 85,
+   "speed_pct": 92,
+   "starved_s": 0,
+   "sim_wall_s": 0.04,
+   "cpu_s": 0.04
+  },
+  {
+   "link": "wifi",
+   "segment_mm": 1.0,
+   "feed": 1500,
+   "segments": 200,
+   "needed_lines_per_s": 25,
+   "achieved_lines_per_s": 21,
+   "speed_pct": 92,
+   "starved_s": 0,
+   "sim_wall_s": 0.03,
+   "cpu_s": 0.03
+  },
+  {
+   "link": "wifi",
+   "segment_mm": 0.05,
+   "feed": 6000,
+   "segments": 16000,
+   "needed_lines_per_s": 2000,
+   "achieved_lines_per_s": 132,
+   "speed_pct": 7,
+   "starved_s": 118.65,
+   "sim_wall_s": 0.5,
+   "cpu_s": 0.5
+  },
+  {
+   "link": "wifi",
+   "segment_mm": 0.1,
+   "feed": 6000,
+   "segments": 8000,
+   "needed_lines_per_s": 1000,
+   "achieved_lines_per_s": 137,
+   "speed_pct": 14,
+   "starved_s": 53.61,
+   "sim_wall_s": 0.24,
+   "cpu_s": 0.24
+  },
+  {
+   "link": "wifi",
+   "segment_mm": 0.25,
+   "feed": 6000,
+   "segments": 3200,
+   "needed_lines_per_s": 400,
+   "achieved_lines_per_s": 130,
+   "speed_pct": 34,
+   "starved_s": 16.56,
+   "sim_wall_s": 0.1,
+   "cpu_s": 0.1
+  },
+  {
+   "link": "wifi",
+   "segment_mm": 1.0,
+   "feed": 6000,
+   "segments": 800,
+   "needed_lines_per_s": 100,
+   "achieved_lines_per_s": 88,
+   "speed_pct": 92,
+   "starved_s": 0,
+   "sim_wall_s": 0.05,
+   "cpu_s": 0.04
+  }
+ ],
+ "streamer_cpu": {
+  "lines": 100000,
+  "seconds": 0.09,
+  "max_lines_per_s": 1063307,
+  "us_per_line": 0.9
+ },
+ "canvas": [
+  {
+   "shapes": 300,
+   "load_s": 0.023,
+   "head_move_frame_s": 0.0125,
+   "zoom_frame_s": 0.009,
+   "preview_frame_s": 0.007,
+   "batched": false
+  },
+  {
+   "shapes": 2000,
+   "load_s": 0.169,
+   "head_move_frame_s": 0.0025,
+   "zoom_frame_s": 0.012,
+   "preview_frame_s": 0.0087,
+   "batched": true
+  },
+  {
+   "shapes": 10000,
+   "load_s": 0.917,
+   "head_move_frame_s": 0.0061,
+   "zoom_frame_s": 0.044,
+   "preview_frame_s": 0.0107,
+   "batched": true
+  },
+  {
+   "shapes": 50000,
+   "load_s": 5.087,
+   "head_move_frame_s": 0.0245,
+   "zoom_frame_s": 0.142,
+   "preview_frame_s": 0.0273,
+   "batched": true
+  }
+ ],
+ "total_s": 27.5,
+ "peak_mb": 627
+}

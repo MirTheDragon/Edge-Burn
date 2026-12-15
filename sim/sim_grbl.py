@@ -324,6 +324,9 @@ class SimGrbl:
                     if not self.planner:
                         break
                     self.cur = self.planner.popleft()
+                    if self._gap > 0 and self.modal["spindle"] in (3, 4):     # the head waited for this block
+                        self.starves.append((round(t, 3), round(self._gap, 3)))
+                        self._gap = 0.0
                     if self.state not in ("Hold:1",):
                         self.state = "Jog" if self.cur.get("jog") else "Run"
                 b = self.cur
@@ -361,6 +364,8 @@ class SimGrbl:
                    and self.state != "Alarm" and self.cur is None and not self.planner)
         if waiting:
             self._gap += dt
+        elif self.cur is None and self.planner:
+            pass                                       # recorded when the block is pulled (above)
         else:
             if self._gap > 0 and self.cur is not None and self.modal["spindle"] in (3, 4):
                 self.starves.append((round(t, 3), round(self._gap, 3)))

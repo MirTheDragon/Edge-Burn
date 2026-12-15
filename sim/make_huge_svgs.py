@@ -29,6 +29,8 @@ FILES = {
     "entity_bomb.svg": "XML 'billion laughs' entity expansion (memory bomb)",
     "truncated_60MB.svg": "60 MB file cut off mid-element (broken download)",
     "engrave_4M_lines.nc": "4,000,000-line G-code file (image engraving from another program)",
+    "near_limit_25k_shapes.svg": "25,000 separate shapes (just under the 30,000 limit: must open and work)",
+    "near_limit_path_900k.svg": "one path with 900,000 segments (just under the 1,000,000-point limit)",
 }
 
 
@@ -204,6 +206,8 @@ def make(folder, scale=1.0):
         "entity_bomb.svg": lambda: entity_bomb(),
         "truncated_60MB.svg": lambda: truncated(max(1, int(60 * scale))),
         "engrave_4M_lines.nc": lambda: gcode(s(4_000_000)),
+        "near_limit_25k_shapes.svg": lambda: paths(s(25_000)),
+        "near_limit_path_900k.svg": lambda: giant_path(s(900_000)),
     }
     out = []
     for name, g in gens.items():

@@ -31,7 +31,7 @@ from .transport import endpoint_label
 from .dialogs import PresetDialog, GrblSettingsDialog, AppSettingsDialog, ProfilesDialog, FaultDialog, AlignDialog
 from .numpad import NumpadJog
 
-VERSION = "1.0"
+VERSION = "1.6.1"
 
 
 class ShapeTree(QTreeWidget):
@@ -60,6 +60,11 @@ class ShapeTree(QTreeWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        import sys as _sys
+        # Python hands its lock between threads every 5 ms by default; when a background thread (file previews)
+        # is busy, every Qt call the UI thread makes can wait that long to get it back. 1 ms keeps the window,
+        # the streamer and the watchdog heartbeat responsive.
+        _sys.setswitchinterval(0.001)
         self.setWindowTitle(f"Edge Burn v{VERSION}")
         self.resize(1440, 900)
         self.cfg = load_app()
@@ -1094,7 +1099,8 @@ class MainWindow(QMainWindow):
             return
         mode = self.order_cb.currentData()
         vis = self.visible_shapes()
-        hidden = [s for s in self.shapes if s not in vis]
+        vis_ids = {s.id for s in vis}                  # (a list test compares whole shapes: O(n²) on big files)
+        hidden = [s for s in self.shapes if s.id not in vis_ids]
         self.shapes = auto_order(vis, self.preset_map(), mode, self.engrave_first.isChecked(),
                                  float(self.cfg.get("order_band", 25))) + hidden
         self._mark_dirty()
@@ -1244,7 +1250,7 @@ class MainWindow(QMainWindow):
             return
         try:
             imp = load_gcode(fn, float(self.profile.get("rapid", 3000)),
-                             max_lines=int(self.cfg.get("max_points", 0)) or None)
+                             max_lines=int(self.cfg.get("max_gcode_lines", 0)) or None)
         except (OSError, ValueError) as e:
             QMessageBox.critical(self, "Open failed", str(e))
             return
@@ -2316,6 +2322,8 @@ class MainWindow(QMainWindow):
         save_app(self.cfg)
         self.grbl.shutdown()                             # laser off, watchdog process stands down
         self.grbl.disconnect()
+        self.explorer.pool.clear()                       # no preview thread may outlive the window: one still
+        self.explorer.pool.waitForDone(3000)             # running when Python shuts down can hang the exit
         from PySide6.QtWidgets import QApplication
         for f in (self.numpad, self._decimal_fix):       # app-wide filters must not outlive the window
             QApplication.instance().removeEventFilter(f)

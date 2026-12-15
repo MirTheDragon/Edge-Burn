@@ -28,8 +28,8 @@ def _excepthook(t, v, tb):
     try:
         g = _GRBL
         if g is not None and g._laser_may_be_on() and g.transport is not None:
+            g.st._fault("crash", f"unhandled error: {t.__name__}", hold=False)   # stop feeding lines first
             g.stall.emergency_off(g.transport.raw_handle())
-            g.st.job_state = "fault"
             _log_crash("laser switched off after the error above (feed hold, reset, M5)\n")
     except Exception:
         pass

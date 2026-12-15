@@ -326,7 +326,7 @@ def _air_at(lines, idx) -> bool:
     return _air_states(lines[:idx])[-1]
 
 
-MAX_LINES = 2_500_000          # ~1 KB of memory per line once imported; bigger files are refused
+MAX_LINES = 2_000_000          # ~1 KB of memory per line once imported; bigger files are refused
 PREVIEW_MAX_LINES = 500_000
 
 

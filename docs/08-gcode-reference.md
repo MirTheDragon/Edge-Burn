@@ -43,6 +43,10 @@ M2                   ; end of program
 - **Air assist:** `M8` before the first object whose style has *Air* on, `M9` when a style without it follows, and at
   the end.
 - **Curves** are already straight segments within 0.01 mm of the true curve (from the SVG import). No arcs are sent.
+- **Long burn moves are split** into equal pieces of at most 1 s at their feed rate (25 mm at 1500 mm/min) on the
+  same line. GRBL runs collinear pieces at full speed, so the cut is unchanged, but no single queued move can keep
+  the laser burning long after the PC stops talking to the controller. G-code files from other programs run exactly
+  as written and are not split.
 - **Kerf** offsets are already applied to the coordinates. **Overcut** is an extra stretch along the start of the
   loop.
 - **Fill** styles become back-and-forth hatch lines at the style's interval and angle, starting from the end nearest
@@ -116,7 +120,8 @@ M5         laser off, in case the reset was ignored
 ## How streaming works
 GRBL has a 127-byte receive buffer. Edge Burn uses **character counting**: it keeps sending as long as the bytes not
 yet acknowledged fit in the buffer, so the planner never runs dry on dense curves. On top of that:
-- a **lookahead cap** keeps the controller no more than about 3 s of motion ahead;
+- a **lookahead cap** keeps the controller no more than about 3 s of motion ahead (plus at most two 1 s burn
+  moves; long moves are split, see above);
 - each `ok` or `error` is matched to its line; GRBL's buffer report (`Bf:`) is used to catch lost or duplicate
   acknowledgements;
 - the executing line is estimated from the acknowledged lines and the planner's fill, which drives the ▶ marker in

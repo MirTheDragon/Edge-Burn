@@ -64,7 +64,15 @@ done = pump(120, step)
 print("finished:", done, "in", round(time.monotonic() - t0, 1), "s")
 print("events:", [k for _, k in events])
 pump(1.0)
-burns = ast.literal_eval(open(os.path.join(HERE, "tcp_sim_burns.log")).read())
+import atexit                              # no preview thread may outlive the test (exit can hang)
+atexit.register(lambda: (w.explorer.pool.clear(), w.explorer.pool.waitForDone(3000)))
+burns = None
+for _ in range(50):                         # the server rewrites this file all the time: retry a torn read
+    try:
+        burns = ast.literal_eval(open(os.path.join(HERE, "tcp_sim_burns.log")).read())
+        break
+    except (SyntaxError, ValueError, OSError):
+        time.sleep(0.05)
 d = SimGrbl(); d.burns = burns
 r = evaluate(w.job, d)
 print(f"coverage {r['coverage']:.2f}%  stray {r['stray']:.2f} mm  reburn {r['reburn']:.1f} mm")

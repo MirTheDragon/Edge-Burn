@@ -63,8 +63,21 @@ for name, sh in sets:
             if a != b:
                 bad += 1
                 print(f"FAIL {name} mode={mode} engrave_first={ef}: order differs")
+order_runs = runs
+# kerf: loop depths (outline / hole) must match the original all-pairs version too
+from edgeburn.kerf import loop_depths                           # noqa: E402
+from reference.kerf_loop_depths_v160 import loop_depths as old_depths   # noqa: E402
+from edgeburn.model import is_closed                            # noqa: E402
+for name, sh in sets:
+    loops = [pl for s in sh for pl in s.world() if len(pl) > 3 and is_closed(pl)]
+    if not loops:
+        continue
+    runs += 1
+    if loop_depths(loops) != old_depths(loops):
+        bad += 1
+        print(f"FAIL {name}: kerf loop depths differ")
 big = max(len(s) for _, s in sets)
-print(f"{runs - bad}/{runs} orders identical ({len(sets)} layouts up to {big:,} shapes × {len(MODES)} modes × 2); "
-      f"old {t_old:.1f} s, new {t_new:.2f} s")
+print(f"{runs - bad}/{runs} identical: {order_runs} cut orders ({len(sets)} layouts up to {big:,} shapes × "
+      f"{len(MODES)} modes × 2; old {t_old:.1f} s, new {t_new:.2f} s) and {runs - order_runs} kerf layouts")
 print(f"{runs - bad} checks passed")
 sys.exit(1 if bad else 0)

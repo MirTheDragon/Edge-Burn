@@ -26,19 +26,39 @@ def _bbox(pl):
 
 
 def loop_depths(loops: list[Polyline]) -> list[int]:
-    """For each closed loop, how many of the other loops surround it."""
+    """For each closed loop, how many of the other loops surround it. A coarse grid over the bounding boxes finds
+    the candidates (a loop can only surround one whose box it contains), so this stays near-linear for files with
+    thousands of loops (it was all-pairs: 15 s for 10,000)."""
+    n = len(loops)
+    if n == 0:
+        return []
     boxes = [_bbox(pl) for pl in loops]
     areas = [abs(pyclipper.Area([(int(x * 1000), int(y * 1000)) for x, y in pl])) for pl in loops]
+    x0 = min(b[0] for b in boxes); y0 = min(b[1] for b in boxes)
+    x1 = max(b[2] for b in boxes); y1 = max(b[3] for b in boxes)
+    cell = max(x1 - x0, y1 - y0, 1e-6) / 64.0
+    grid: dict[tuple[int, int], list[int]] = {}
+    wide: list[int] = []
+    for j, b in enumerate(boxes):
+        ca, cb = int((b[0] - x0) / cell), int((b[2] - x0) / cell)
+        ra, rb = int((b[1] - y0) / cell), int((b[3] - y0) / cell)
+        if (cb - ca + 1) * (rb - ra + 1) > 256:
+            wide.append(j)
+            continue
+        for cx in range(ca, cb + 1):
+            for cy in range(ra, rb + 1):
+                grid.setdefault((cx, cy), []).append(j)
     depth = []
     for i, pl in enumerate(loops):
         bi = boxes[i]
         probe = pl[0]
+        cands = grid.get((int((bi[0] - x0) / cell), int((bi[1] - y0) / cell)), [])
         d = 0
-        for j, other in enumerate(loops):
+        for j in (cands + wide) if wide else cands:
             if i == j or areas[j] <= areas[i]:
                 continue
             bj = boxes[j]
-            if bj[0] <= bi[0] and bj[1] <= bi[1] and bj[2] >= bi[2] and bj[3] >= bi[3] and point_in_poly(probe, other):
+            if bj[0] <= bi[0] and bj[1] <= bi[1] and bj[2] >= bi[2] and bj[3] >= bi[3] and point_in_poly(probe, loops[j]):
                 d += 1
         depth.append(d)
     return depth

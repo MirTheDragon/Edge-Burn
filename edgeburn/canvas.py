@@ -46,8 +46,18 @@ class ShapeItem(QGraphicsPathItem):
         self.setPath(path)
         self.setPos(self.shape_ref.x, self.shape_ref.y)
         self._hit = None
+        n = sum(len(pl) for pl in self.shape_ref.polys)
+        self.huge = n > HUGE_ITEM
+        self._lines = ([QLineF(a[0], a[1], b[0], b[1]) for pl in self.shape_ref.polys for a, b in zip(pl, pl[1:])]
+                       if self.huge else None)
 
     def shape(self):  # wider hit area so thin lines are easy to grab
+        if self.huge:                          # stroking a 100,000-point path on every hover takes seconds
+            if self._hit is None:
+                p = QPainterPath()
+                p.addRect(self.path().boundingRect())
+                self._hit = (0, p)
+            return self._hit[1]
         z = round(max(self.canvas.zoom(), 1e-6), 3)
         if self._hit is None or self._hit[0] != z:
             st = QPainterPathStroker()
@@ -122,7 +132,7 @@ class ShapeItem(QGraphicsPathItem):
             if self.open_ends:
                 painter.drawPath(self.open_path)
         # fill hint for engrave shapes
-        if preset and preset.mode == "fill":
+        if preset and preset.mode == "fill" and not self.huge:
             c = QColor(col)
             c.setAlpha(45)
             painter.fillPath(self.closed_path, QBrush(c, Qt.Dense5Pattern if not sel else Qt.Dense4Pattern))
@@ -133,12 +143,15 @@ class ShapeItem(QGraphicsPathItem):
             c.setAlpha(90)
             glow.setColor(c)
             painter.setPen(glow)
-            painter.drawPath(self.path())
+            painter.drawLines(self._lines) if self.huge else painter.drawPath(self.path())
         w = (2.2 if sel or self.hover else 1.3) / z
         pen = QPen(col, w)
         if skip:
             pen.setStyle(Qt.DotLine)
         painter.setPen(pen)
+        if self.huge:                              # Qt strokes one giant path ~80x slower than segment lists
+            painter.drawLines(self._lines)
+            return
         painter.drawPath(self.closed_path)
         if self.open_ends:
             if skip or not self.canvas.show_issues or self.canvas.no_move:
@@ -196,6 +209,8 @@ class BulkLayer(QGraphicsItem):
 
 
 BULK_MIN = 400          # below this every shape draws itself, as it always did
+BULK_POINTS = 60_000    # … or this many points in all (one huge traced shape is as heavy as thousands)
+HUGE_ITEM = 20_000      # a shape with more points draws from segment lists and is picked by its outline box
 
 
 class Canvas(QGraphicsView):
@@ -288,7 +303,7 @@ class Canvas(QGraphicsView):
 
     # ------------------------------------------------------------------ batched drawing (big designs)
     def _bulk_active(self) -> bool:
-        return len(self.items_by_id) >= BULK_MIN
+        return len(self.items_by_id) >= BULK_MIN or getattr(self, "_n_points", 0) >= BULK_POINTS
 
     def _bulk_soon(self):
         self._geo_gen += 1
@@ -360,6 +375,7 @@ class Canvas(QGraphicsView):
 
     def set_shapes(self, shapes: list[Shape], presets: dict[str, Preset]):
         self._geo_gen += 1
+        self._n_points = sum(len(pl) for s in shapes for pl in s.polys)
         self.presets = presets
         self.order = shapes
         self.scene_.blockSignals(True)

@@ -17,5 +17,5 @@ pip download --only-binary=:all: --platform win_amd64 --python-version 3.12 --no
 x86_64-w64-mingw32-gcc -municode -mwindows -O2 -s "$HERE/launcher.c" "$BUILD/launcher.res" -o "$BUILD/Edge Burn.exe"
 # 4. payload + DLL check, 5. installer
 python3 "$HERE/build_payload.py" "$BUILD/winpy" "$BUILD/wheels" "$BUILD/Edge Burn.exe" "$BUILD/stage"
-cd "$HERE" && makensis -V2 -DSTAGE="$BUILD/stage" -DOUTFILE="$BUILD/EdgeBurnSetup-1.0.0.exe" edgeburn.nsi
-echo "built $BUILD/EdgeBurnSetup-1.0.0.exe"
+cd "$HERE" && makensis -V2 -DSTAGE="$BUILD/stage" -DOUTFILE="$BUILD/EdgeBurnSetup-1.6.1.exe" edgeburn.nsi
+echo "built $BUILD/EdgeBurnSetup-1.6.1.exe"

@@ -194,16 +194,18 @@ def run(sc: dict, port: int) -> dict:
     if woke_at is not None:
         r["burns_after_wake"] = round(max(0.0, last - woke_at), 2) if last > woke_at else 0.0
     who = []
-    if "ACTION" in wtxt:
-        who.append("watchdog process" + (" (gave up: port locked)" if "GAVE UP" in wtxt else ""))
-    elif "retrying" in wtxt:
-        who.append("watchdog process could not open the port")
+    if "laser off sent" in wtxt:
+        who.append("watchdog process")
+    elif "ACTION" in wtxt:
+        who.append("watchdog process tried (port locked)")
     if "laser switched off after the error" in ctxt:
         who.append("crash handler")
     af = phases.get("after_fault", {})
     je = phases.get("job_end", {})
     if af.get("watchdog_tripped") or je.get("watchdog_tripped"):
         who.append("stall thread")
+    if je.get("wake_stops") or af.get("wake_stops"):
+        who.append("Edge Burn on waking")
     if not who and reset is not None:
         who.append("app shutdown / stop")
     if not who and r["dark_after_s"] < 99 and not r["still_burning"]:

@@ -83,7 +83,7 @@ Everything Edge Burn stores is in **`%USERPROFILE%\.edge_burn\`** (e.g. `C:\User
 
 | File | Contents |
 |---|---|
-| `app.json` | all settings, machine profiles and their styles, custom buttons, keyboard shortcuts, theme, test-pattern settings, laser usage. Two keys have no dialog: `watchdog_process` (default `true`; leave it on) and `max_points` (default 2,500,000: the largest SVG, in points, or G-code file, in lines, that opens) |
+| `app.json` | all settings, machine profiles and their styles, custom buttons, keyboard shortcuts, theme, test-pattern settings, laser usage. Three keys have no dialog: `watchdog_process` (default `true`; leave it on), `max_points` (default 1,000,000: the largest SVG that opens, in points; the limit of 30,000 separate shapes scales with it) and `max_gcode_lines` (default 2,000,000) |
 | `journal.json` | a running job and its progress, saved every second, for crash recovery. Removed when the job ends |
 | `crash.log` | why Edge Burn failed to start or crashed |
 | `watchdog.log` | everything the watchdog process did |

@@ -76,6 +76,8 @@ from edgeburn.main_window import MainWindow                     # noqa: E402
 
 w = MainWindow()
 eb_main._GRBL = w.grbl
+import atexit                                                   # noqa: E402
+atexit.register(lambda: (w.explorer.pool.clear(), w.explorer.pool.waitForDone(3000)))
 app.aboutToQuit.connect(w.grbl.shutdown)
 w.resize(1500, 950)
 w.show()
@@ -97,6 +99,7 @@ class Lag:
         self.timer.start()
 
     def tick(self):
+        self.wall = time.monotonic()
         now = self.t.elapsed()
         gap = (now - self.last) / 1000.0
         self.last = now
@@ -126,6 +129,31 @@ def pump(sec, until=None):
 
 
 lag = Lag()
+lag.wall = time.monotonic()
+if os.environ.get("EB_FREEZE_SAMPLER"):          # debugging: what every thread was doing during UI freezes
+    import collections
+    import threading
+    import traceback
+    FREEZES = collections.Counter()
+    _main_id = threading.main_thread().ident
+
+    def _sampler():
+        dumped = 0.0
+        while True:
+            time.sleep(0.02)
+            gap = time.monotonic() - lag.wall
+            if gap > 0.4 and time.monotonic() - dumped > 0.5:
+                dumped = time.monotonic()
+                frames = sys._current_frames()
+                for tid, fr in frames.items():
+                    if tid == threading.get_ident():
+                        continue
+                    st = traceback.extract_stack(fr)[-6:]
+                    key = ("MAIN " if tid == _main_id else "THREAD ") + " <- ".join(
+                        f"{os.path.basename(f.filename)}:{f.lineno}:{f.name}" for f in reversed(st))
+                    FREEZES[key] += 1
+    threading.Thread(target=_sampler, daemon=True).start()
+    atexit_dump = lambda: print(json.dumps({"phase": "freeze_samples", "top": FREEZES.most_common(12)}), flush=True)
 pump(0.5)
 out(phase="started", startup_ok=True)
 mode = sys.argv[1]
@@ -145,6 +173,8 @@ if mode == "preview":
     imp = IMPORTS[-1] if IMPORTS else {}
     out(phase="preview", done=done, seconds=round((ready[0] if ready else time.perf_counter()) - t0, 2),
         parsed=imp.get("ok"), error=imp.get("error"), **lag.report())
+    if os.environ.get("EB_FREEZE_SAMPLER"):
+        atexit_dump()
 
 # ---------------------------------------------------------------- open in the editor, draw, compile
 elif mode == "open":
@@ -153,7 +183,8 @@ elif mode == "open":
     t0 = time.perf_counter()
     w.open_from_explorer(path)                     # what a double-click on the card does
     t_open = time.perf_counter() - t0
-    imp = IMPORTS[-1] if IMPORTS else {}
+    mine = [r for r in IMPORTS if r["file"] == os.path.basename(path)]
+    imp = mine[0] if mine else {}
     n_shapes = len(w.shapes)
     n_pts = sum(len(pl) for s in w.shapes for pl in s.polys)
     out(phase="open", seconds=round(t_open, 2), parsed=imp.get("ok"), error=imp.get("error"),
@@ -179,6 +210,8 @@ elif mode == "open":
         pump(0.3)
         out(phase="preview_mode", seconds=round(time.perf_counter() - t0, 2))
     out(phase="end", **lag.report())
+    if os.environ.get("EB_FREEZE_SAMPLER"):
+        atexit_dump()
 
 # ---------------------------------------------------------------- a real job on the simulated laser
 elif mode == "job":
@@ -240,8 +273,9 @@ elif mode == "job":
             watchdog_pid=w.grbl.wdp.p.pid if w.grbl.wdp.p else None)
         import crash_faults
         crash_faults.inject(fault, w, app)
+        pump(0.6)                                        # (after a freeze: let the app react to waking up)
         out(phase="after_fault", alive=True, job_state=w.grbl.st.job_state, armed=w.grbl.armed,
-            watchdog_tripped=bool(w.grbl.stall.tripped))
+            watchdog_tripped=bool(w.grbl.stall.tripped), wake_stops=getattr(w.grbl, "wake_stops", 0))
     finished = pump(float(os.environ.get("EB_JOB_TIMEOUT", 300)),
                     lambda: w.grbl.st.job_state == "none" and w.grbl.st.job is None)
     if not finished and os.environ.get("EB_JOB_STOP_AFTER"):
@@ -250,12 +284,15 @@ elif mode == "job":
     st = w.grbl.stall
     out(phase="job_end", finished=finished, seconds=round(time.monotonic() - t_start, 1),
         job_state=w.grbl.st.job_state, stall_max_gap_s=round(st.max_gap, 3),
+        wake_stops=getattr(w.grbl, "wake_stops", 0),
         watchdog_tripped=bool(st.tripped), watchdog_why=(st.tripped or {}).get("why"),
         events=[k for _, k in events][-12:], imports=IMPORTS[-15:], **lag.report())
     if browse and finished:                              # held-back previews must follow once the laser is off
         n0 = len(IMPORTS)
         pump(float(os.environ.get("EB_AFTER_JOB_S", 90)), lambda: len(IMPORTS) - n0 >= min(3, len(os.listdir(browse))))
         out(phase="after_job_previews", made=len(IMPORTS) - n0, deferred_left=len(w.explorer.deferred), **lag.report())
+    if os.environ.get("EB_FREEZE_SAMPLER"):
+        atexit_dump()
     if "--hold-open" in sys.argv:
         pump(3600)
     w.grbl.shutdown()

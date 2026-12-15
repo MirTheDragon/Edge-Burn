@@ -32,13 +32,15 @@ def natural_key(s: str):
 # ------------------------------------------------------------------ thumbnails (background threads)
 class _ThumbSignals(QObject):
     ready = Signal(str, float, QImage, str)
+    cancelled = Signal(str)
 
 
 class _ThumbJob(QRunnable):
-    def __init__(self, path, mtime, scheme, sig):
+    def __init__(self, path, mtime, scheme, sig, cancel=None):
         super().__init__()
         self.path, self.mtime, self.scheme, self.sig = path, mtime, scheme, sig
         self.key = ""
+        self.cancel = cancel or (lambda: False)     # a job started: stop and try again after it
 
     def run(self):
         img = QImage(THUMB, QImage.Format_ARGB32_Premultiplied)
@@ -54,7 +56,7 @@ class _ThumbJob(QRunnable):
                 shapes, doc = load_project(self.path)
             else:
                 from .svg_import import import_svg, PREVIEW_MAX_POINTS
-                shapes, _, doc = import_svg(self.path, max_points=PREVIEW_MAX_POINTS)
+                shapes, _, doc = import_svg(self.path, max_points=PREVIEW_MAX_POINTS, cancel=self.cancel)
             polys = []
             colors, skip = sc_.get("colors", {}), sc_.get("skip", ())
             node = doc.node_colors(list(sc_["groups"])) if sc_.get("by_group") and sc_.get("groups") else {}
@@ -96,11 +98,17 @@ class _ThumbJob(QRunnable):
                         p.drawPolyline(pts2)
                 p.end()
         except Exception as e:
-            from .svg_import import TooBig
+            from .svg_import import TooBig, Cancelled
+            if isinstance(e, Cancelled):
+                try:
+                    self.sig.cancelled.emit(self.path)
+                except RuntimeError:
+                    pass
+                return
             p = QPainter(img)
             p.setPen(QColor(theme.WARN))
             txt = "too big to preview\n— opens if under the limit —" if isinstance(e, TooBig) else "can't preview"
-            if isinstance(e, TooBig) and e.points > (2_500_000):
+            if isinstance(e, TooBig) and (e.points > 1_000_000 or "shapes" in str(e)):
                 txt = f"too big to open\n{e.points / 1e6:.1f} M {'lines' if 'lines' in str(e) else 'points'}"
             p.drawText(img.rect(), Qt.AlignCenter, txt)
             p.end()
@@ -223,6 +231,7 @@ class FileExplorer(QWidget):
         self.deferred: set[str] = set()           # previews held back during a job
         self.sig = _ThumbSignals()
         self.sig.ready.connect(self._thumb_ready)
+        self.sig.cancelled.connect(self._thumb_cancelled)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 6, 4, 4)
@@ -557,7 +566,7 @@ class FileExplorer(QWidget):
             return c[2] if c else None
         if key not in self.pending:
             self.pending.add(key)
-            job = _ThumbJob(path, mtime, dict(self.scheme), self.sig)
+            job = _ThumbJob(path, mtime, dict(self.scheme), self.sig, cancel=lambda: self.busy())
             job.key = sk
             self.pool.start(job)
         return c[2] if c else None                     # old picture until the new one is ready
@@ -580,6 +589,12 @@ class FileExplorer(QWidget):
     @colors.setter
     def colors(self, v):
         self.set_scheme(v, self.scheme["skip"], self.scheme["by_group"], self.scheme["groups"], self.scheme["bg"])
+
+    def _thumb_cancelled(self, path):
+        """A preview stopped because a job started: make it after the job."""
+        self.pending = {k for k in self.pending if not k.startswith(path + "|")}
+        self.deferred.add(path)
+        self.list.viewport().update()
 
     def resume_previews(self):
         """The job ended: make the previews that were held back."""

@@ -31,7 +31,8 @@ down_until = 0
 outbuf = bytearray()
 dev.out = lambda b: outbuf.extend(b)
 last = time.monotonic()
-log = open(os.path.join(os.path.dirname(__file__), "tcp_sim_burns.log"), "w")
+BURNS = os.path.join(os.path.dirname(__file__), "tcp_sim_burns.log")
+open(BURNS, "w").write("[]")
 while True:
     now = time.monotonic()
     r, _, _ = select.select([srv] + ([client] if client else []), [], [], 0.001)
@@ -72,4 +73,6 @@ while True:
         down_until = now + down_s
         print("server: connection dropped", flush=True)
     if int(now * 2) != int((now - dt) * 2):
-        log.seek(0); log.truncate(); log.write(repr(dev.burns)); log.flush()
+        with open(BURNS + ".tmp", "w") as tmpf:              # atomic: readers never see a half-written file
+            tmpf.write(repr(dev.burns))
+        os.replace(BURNS + ".tmp", BURNS)

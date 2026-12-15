@@ -24,9 +24,14 @@ from .model import Shape, bbox, is_closed
 from .doc import Doc, GroupNode
 
 PX_TO_MM = 25.4 / 96.0
-MAX_POINTS = 2_500_000      # bigger files are refused with a clear message instead of using GBs of memory
+MAX_POINTS = 1_000_000      # bigger files are refused with a clear message instead of using GBs of memory
+MAX_SHAPES = 30_000         # separate shapes (each one is an object in the editor: ~20 KB, and work to draw)
 PREVIEW_MAX_POINTS = 500_000  # preview cards: lower, so browsing a folder never costs more than a few 100 MB
 MAX_DEPTH = 5000            # group nesting
+
+
+class Cancelled(Exception):
+    """import_svg(cancel=…) said stop (e.g. a preview, when a job starts)."""
 
 
 class TooBig(ValueError):
@@ -34,8 +39,9 @@ class TooBig(ValueError):
 
     def __init__(self, points: int, limit: int, what: str = "points"):
         self.points, self.limit = points, limit
-        how = ("Simplify it in your design program (Inkscape: Path ▸ Simplify), or split it into smaller files."
-               if what == "points" else "Split the job into smaller files in the program that made it.")
+        how = {"points": "Simplify it in your design program (Inkscape: Path ▸ Simplify), or split it into smaller files.",
+               "separate shapes": "Combine shapes in your design program (Inkscape: Path ▸ Combine), or split the file.",
+               }.get(what, "Split the job into smaller files in the program that made it.")
         super().__init__(f"too detailed: about {points:,} {what} (Edge Burn's limit is {limit:,}). {how}")
 
 
@@ -170,11 +176,15 @@ def _hidden(el) -> bool:
 def _scan_raw(data: bytes):
     """Give every element an id, record its own (non-inherited) attributes, un-hide hidden elements so the
     geometry parser keeps them. Returns (patched bytes, info by id, root info)."""
-    tree = ET.parse(io.BytesIO(data))
-    root = tree.getroot()
+    parser = ET.XMLParser()                         # fed in 1 MB chunks: one parse call over a 60 MB file holds
+    for i in range(0, len(data), 1 << 20):          # Python's lock (and freezes the window) for seconds
+        parser.feed(data[i:i + (1 << 20)])
+    root = parser.close()
+    tree = ET.ElementTree(root)
     info: dict[str, dict] = {}
     n = 0
     est = 0                                         # rough point count, before the expensive parse
+    n_shapes = 0
     depth, stack = 0, [(root, 0)]
     while stack:                                    # nesting depth, without recursion
         el, d = stack.pop()
@@ -189,6 +199,8 @@ def _scan_raw(data: bytes):
             est += sum(1 for _ in _NUM.finditer(el.get("points", ""))) // 2
         elif tag in SHAPE_TAGS:
             est += 5
+        if tag in SHAPE_TAGS:
+            n_shapes += 1
         if tag not in SHAPE_TAGS and tag != "g":
             continue
         if not el.get("id"):
@@ -207,7 +219,7 @@ def _scan_raw(data: bytes):
                 el.set("display", "inline")
             if el.get("visibility") in ("hidden", "collapse"):
                 el.set("visibility", "visible")
-    rinfo = {"bed_h": root.get("data-ec-bed-h"), "points": est, "depth": depth}
+    rinfo = {"bed_h": root.get("data-ec-bed-h"), "points": est, "depth": depth, "shapes": n_shapes}
     if depth > MAX_DEPTH:
         raise ValueError(f"groups are nested {depth:,} deep (Edge Burn supports up to {MAX_DEPTH:,})")
     buf = io.BytesIO()
@@ -215,18 +227,19 @@ def _scan_raw(data: bytes):
     return buf.getvalue(), info, rinfo
 
 
-def import_svg(filename: str, max_points: int | None = None) -> tuple[list[Shape], list[str], Doc]:
-    """max_points: refuse files that would need more (default MAX_POINTS); raises TooBig with a user message."""
+def import_svg(filename: str, max_points: int | None = None, cancel=None) -> tuple[list[Shape], list[str], Doc]:
+    """max_points: refuse files that would need more (default MAX_POINTS); raises TooBig with a user message.
+    cancel: optional callable, checked as shapes are made; True raises Cancelled."""
     limit = max_points or MAX_POINTS
     old_limit = sys.getrecursionlimit()
     try:
         sys.setrecursionlimit(max(old_limit, 3 * MAX_DEPTH + 2000))   # deeply nested groups (XML writer, walk)
-        return _import_svg(filename, limit)
+        return _import_svg(filename, limit, cancel)
     finally:
         sys.setrecursionlimit(old_limit)
 
 
-def _import_svg(filename: str, limit: int):
+def _import_svg(filename: str, limit: int, cancel=None):
     with open(filename, "rb") as f:
         raw = f.read()
     notes: list[str] = []
@@ -234,8 +247,13 @@ def _import_svg(filename: str, limit: int):
         patched, info, rinfo = _scan_raw(raw)
     except ET.ParseError as e:
         raise ValueError(f"not a valid SVG: {e}")
+    if cancel and cancel():
+        raise Cancelled()
     if rinfo["points"] > limit:
         raise TooBig(rinfo["points"], limit)
+    shape_limit = int(MAX_SHAPES * limit / MAX_POINTS)      # scales with max_points in app.json
+    if rinfo["shapes"] > shape_limit:
+        raise TooBig(rinfo["shapes"], shape_limit, "separate shapes")
     del raw
     svg = SVG.parse(io.BytesIO(patched), reify=True, ppi=96.0)
     del patched
@@ -264,6 +282,8 @@ def _import_svg(filename: str, limit: int):
                 doc.add_group(g, parent_id)
                 walk(el, g.id)
             elif isinstance(el, SvgShape):
+                if cancel and cancel():
+                    raise Cancelled()
                 try:
                     p = Path(el)
                     p.reify()

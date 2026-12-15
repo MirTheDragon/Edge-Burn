@@ -90,7 +90,14 @@ stall watchdog stops the job. Rules that follow from this:
   `ShapeItem`s get `ItemHasNoContents` but still do hit tests, selection and dragging. Selected, hovered,
   out-of-bed and open-path shapes draw themselves on top. Order labels and travel lines of big designs are drawn
   into a cached overlay pixmap (`_overlay_pixmap`); the job box uses bounding boxes cached per `_geo_gen`.
-- Imports refuse files over `MAX_POINTS` / `MAX_LINES` (`svg_import.TooBig`) before the expensive parse.
+- Imports refuse files over `MAX_POINTS` / `MAX_SHAPES` / `MAX_LINES` (`svg_import.TooBig`) before the expensive
+  parse. Big XML is fed to the parser in 1 MB chunks (one parse call would hold the lock for seconds). Previews pass
+  `cancel=` so they stop when a job starts.
+- `MainWindow` sets `sys.setswitchinterval(0.001)`: with a busy background thread, every Qt call the UI thread
+  makes can otherwise wait up to 5 ms to get the lock back (the network sweep froze the window for 15 s this way).
+- `Grbl._wake_check()` sits in front of every way into the streamer (data in, tick): a gap of more than 2 s that
+  began with the laser on means the app was frozen mid-job, so the job is stopped before streaming on. Starting or
+  resuming a job resets it (compiling a big job can take seconds).
 - The planned next step is to move the streamer into its own process, so nothing the window does can delay it.
 
 ## Tests
@@ -110,8 +117,8 @@ Everything runs headless (`QT_QPA_PLATFORM=offscreen` is set by the tests); no l
 | `python sim/extras_test.py` | laser usage, $$ export / import, sounds, shortcuts: 21 checks |
 | `python sim/run_failures.py` | the streamer against a simulated GRBL through 17 failure scenarios → `SIMULATION.md` |
 | `python sim/e2e_wifi_test.py` | the whole app against a simulated WiFi laser that drops mid-job |
-| `python sim/order_equiv_test.py` | the fast auto order gives exactly the original order (`sim/reference/`): 546 checks |
-| `python sim/crash_matrix_test.py` | the real app crashed / killed / frozen / closed mid-cut in 23 ways → `CRASH_MATRIX.md` |
+| `python sim/order_equiv_test.py` | the fast auto order and kerf loop depths give exactly the original results (`sim/reference/`) |
+| `python sim/crash_matrix_test.py` | the real app crashed / killed / frozen / closed mid-cut in 25 ways → `CRASH_MATRIX.md` |
 | `python sim/stress_svg_test.py` | huge and hostile files in the Files tab, the editor and during a job → `STRESS_TEST.md` |
 | `python sim/benchmark.py` | speed of every stage, streaming line rates, canvas frame times → `BENCHMARK.md` |
 | **`python sim/system_test.py`** | **all of the above in one go** (add `--bench` for the benchmark, `--quick` for a short run) → `SYSTEM_TEST.md` |
@@ -153,7 +160,7 @@ Plates are checked by coverage: every intended burn segment must be within 0.08 
 are measured (`run_failures.evaluate`).
 
 ## Building the Windows installer
-`installer/build.sh` builds `EdgeBurnSetup-1.0.0.exe` **on Linux**; no Windows machine is needed. It needs Python 3,
+`installer/build.sh` builds `EdgeBurnSetup-1.6.1.exe` **on Linux**; no Windows machine is needed. It needs Python 3,
 NSIS (`makensis`), MinGW-w64 and curl.
 1. `fetch_winpy.py` assembles a Windows CPython 3.12 runtime from conda-forge archives (unpacked, nothing executed).
 2. Windows wheels for PySide6 (only the Qt modules used), svgelements and pyclipper.

@@ -312,8 +312,10 @@ class Grbl(QObject):
         arrive on waking would make the streamer send more burn moves before the stall watchdog's stop lands."""
         now = time.monotonic()
         gap = now - getattr(self, "_gate_t", now)
+        was_on = getattr(self, "_gate_on", False)       # only a gap that began with the laser on counts
         self._gate_t = now
-        if gap <= StallWatchdog.STALL_S or not self._laser_may_be_on():
+        self._gate_on = on = self._laser_may_be_on()
+        if gap <= StallWatchdog.STALL_S or not on or not was_on:
             return
         why = f"Edge Burn was frozen for {gap:.1f} s during the job"
         tripped = self.stall.tripped
@@ -329,6 +331,7 @@ class Grbl(QObject):
             else:
                 self.st.realtime(RT_RESET)
         self.st._fault("app_frozen", why, hold=False)
+        self.wake_stops = getattr(self, "wake_stops", 0) + 1
         if tripped:
             self._trip_reported = tripped                # one report, not two
         self.disarm("watchdog")
@@ -429,6 +432,7 @@ class Grbl(QObject):
         self.held = False
         self.st.cool_on = float(self.cfg.get("cool_on_min", 0) or 0) * 60.0 if self.cfg.get("cool_enabled") else 0.0
         self.st.cool_off = float(self.cfg.get("cool_off_s", 60) or 0)
+        self._gate_t, self._gate_on = time.monotonic(), False
         self.st.start(program)
         self.sleep.set(True)
         self._write_journal()
@@ -441,6 +445,7 @@ class Grbl(QObject):
             return False
         if not self._ensure_armed("resume", detail or "Resume the interrupted job"):
             return False
+        self._gate_t, self._gate_on = time.monotonic(), False
         ok = self.st.resume()
         if ok:
             self.held = False

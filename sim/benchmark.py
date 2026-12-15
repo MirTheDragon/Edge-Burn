@@ -141,8 +141,10 @@ def stream_run(link_kind, seg_mm, feed, seconds=8.0):
             d = -d
         else:
             x += seg_mm * d
-    job = compile_job([Shape("zig", [pl], "Cut")], {"Cut": Preset("Cut", mode="line", power=50, speed=feed)},
-                      1000, 6000).program()
+    cj = compile_job([Shape("zig", [pl], "Cut")], {"Cut": Preset("Cut", mode="line", power=50, speed=feed)},
+                     1000, 6000)
+    job = cj.program()
+    est = cj.timeline[-1][6] if cj.timeline else n * seg_mm / feed * 60     # burn + travel, at the feeds asked
     rng = random.Random(3)
     dev = SimGrbl(homing=False)
     link = Link(link_kind, rng)
@@ -169,7 +171,7 @@ def stream_run(link_kind, seg_mm, feed, seconds=8.0):
             break
         T[0] += DT
     took = T[0] - (started or 0)
-    ideal = n * seg_mm / feed * 60
+    ideal = est
     starves = dev.starves
     return {"link": link_kind, "segment_mm": seg_mm, "feed": feed, "segments": n,
             "needed_lines_per_s": round(feed / 60 / seg_mm), "achieved_lines_per_s": round(n / max(took, 1e-9)),
@@ -215,7 +217,8 @@ def bench_streaming():
 
 
 # ================================================================ 4. window
-def bench_window():
+def bench_startup():
+    # first, from a small parent: on Linux a forked child's peak-memory counter starts at the parent's size
     t0 = time.perf_counter()
     p = subprocess.run([sys.executable, str(HERE / "_stress_child.py"), "open", str(HERE / "test_plate.svg")],
                        capture_output=True, env=dict(os.environ, EB_TEST_HOME=tempfile.mkdtemp()), timeout=300)
@@ -230,6 +233,9 @@ def bench_window():
     R["startup"] = {"window_ready_s": round(first[0] - 0.5, 2) if first else None,
                     "memory_mb": first[1] if first else None}
     print("startup", R["startup"], flush=True)
+
+
+def bench_window():
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     import edgeburn.canvas as C
@@ -330,6 +336,7 @@ def main():
     res = HERE / "benchmark_results.json"
     prev = json.load(open(res)) if res.exists() else {}
     t = time.perf_counter()
+    bench_startup()
     bench_pipeline()
     bench_curves_gcode()
     bench_streaming()

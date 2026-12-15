@@ -1,7 +1,7 @@
 # Changelog
 
-All versions so far are tested against the simulated laser; none has yet been run on a real machine. The installer
-file is still named `EdgeBurnSetup-1.0.0.exe`.
+All versions so far are tested against the simulated laser; none has yet been run on a real machine. From v1.6.1 the
+installer file carries the version (`EdgeBurnSetup-1.6.1.exe`); before that it was always `EdgeBurnSetup-1.0.0.exe`.
 
 ## v1.6.1 – 2026-12-15
 Found by the new system test, crash matrix and huge-file stress test:
@@ -15,14 +15,29 @@ Found by the new system test, crash matrix and huge-file stress test:
 - **Big designs draw batched:** from 400 shapes the canvas draws plain shapes as one cached layer, and order
   numbers and travel lines as a cached overlay. Laser-head redraw with 50,000 shapes went from 2.9 s to 0.03 s,
   and zooming from up to 10 s to 0.2 s.
-- **Size limit:** SVGs over 2.5 million points and G-code files over 2.5 million lines are refused with a clear
-  message instead of using 4+ GB of memory (`max_points` in `app.json`). Preview cards stop at 500,000.
+- **Size limits:** SVGs over 1 million points or 30,000 separate shapes, and G-code files over 2 million lines, are
+  refused up front with a clear message instead of using 4+ GB of memory and minutes of work (`max_points` and
+  `max_gcode_lines` in `app.json`). Preview cards stop at 500,000.
+- **Big designs no longer stop their own job.** Pressing RUN on a design that took over 2 s to compile, or the first
+  moments after any long busy spell, could have been mistaken for a frozen window (found and fixed in this round).
+- **Stop on close / disconnect:** closing Edge Burn ("Stop it and exit") or disconnecting during a job now writes
+  feed hold, reset and M5 straight to the link. Before, the controller could be left on feed hold with the laser
+  enabled and moves still queued.
+- **Waking from a freeze:** if the window was frozen during a job (suspended, stuck in native code), Edge Burn stops
+  the job before streaming on, instead of briefly carrying on (the laser came back on for ~0.5 s in the test).
+- **Long burn moves are split** into pieces of at most 1 s (25 mm at 1500 mm/min), so the controller never has more
+  than a few seconds of burning queued, even with long lines. G-code files from other programs run as written.
+- **Unhandled errors** now also stop the streamer from sending the few lines it had queued.
+- **Smoother with background previews:** Python's thread switch interval is 1 ms (was 5 ms); the network sweep
+  opens its sockets in small batches; big XML files are parsed in chunks; previews step aside when a job starts.
 - **Files tab:** one preview at a time, decimated to the card before drawing, queued previews dropped when you
   change folder, and the card says *too big to preview* or *preview after the job*.
 - **SVG import:** curves and arcs flatten up to 25× faster with identical points. Groups nested thousands deep no
   longer crash the import.
 - **G-code import:** up to 22× faster on large files (the air-assist scan was quadratic).
-- New tests: `sim/system_test.py` (everything), `sim/crash_matrix_test.py` (23 ways to crash, kill, freeze or
+- **Kerf compensation:** telling outlines from holes is ~100× faster on big designs (10,000 loops: 8.7 s → 0.07 s),
+  with identical results (checked against the old code in `sim/order_equiv_test.py`).
+- New tests: `sim/system_test.py` (everything), `sim/crash_matrix_test.py` (25 ways to crash, kill, freeze or
   close the app mid-cut), `sim/stress_svg_test.py`, `sim/benchmark.py`, `sim/order_equiv_test.py`. The laser
   simulator now records controller starvation and every burned segment.
 

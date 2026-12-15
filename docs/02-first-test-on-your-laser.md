@@ -18,7 +18,7 @@ Work through the stages in order. Each one ends with what you should see. If som
 - [ ] **Fire safety:** a fire extinguisher or a fire blanket within reach. Never leave the machine while it runs.
 - [ ] **A way to cut power:** know where the laser's power switch or plug is, and be able to reach it.
 - [ ] **Focus** the laser on the scrap as the manufacturer describes.
-- [ ] Install the latest **`EdgeBurnSetup-1.0.0.exe`**. Close LaserGRBL, LightBurn and the laser's own app: an ESP32
+- [ ] Install the latest **`EdgeBurnSetup-1.6.1.exe`**. Close LaserGRBL, LightBurn and the laser's own app: an ESP32
       board accepts only one client at a time.
 
 ## Stage 1 – Connect, nothing moves
@@ -102,7 +102,7 @@ switch, and stay with the machine.
 **B. USB unplugged mid-job:**
 1. Start the job at 10 % and pull the USB cable.
 2. With `$32=1` the beam stops when the head stops, within about 3 s at most (Edge Burn never queues more than
-   ~3 s of moves).
+   ~3 s of moves, and splits burn moves into pieces of at most 1 s).
 3. Plug it back in. Edge Burn reconnects. If the controller was reset, it asks you to home or confirm the position
    before offering to resume.
 

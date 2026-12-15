@@ -1,0 +1,31 @@
+PASS preview beziers_100k.svg           1.2s gap 0.23s 226MB TooBig: too detailed: about 100,000 separate shapes (Edge Bu
+PASS preview circles_huge_radius.svg    0.18s gap 0.047s 140MB TooBig: too detailed: about 20,000 separate shapes (Edge Bur
+PASS preview embedded_image_80MB.svg    1.36s gap 0.455s 709MB preview
+PASS preview engrave_4M_lines.nc        0.23s gap 0.151s 332MB TooBig: too detailed: about 4,000,005 lines (Edge Burn's lim
+PASS preview entity_bomb.svg            0.17s gap 0.165s 167MB ValueError: not a valid SVG: limit on input amplification fa
+PASS preview giant_path_1M.svg          1.09s gap 0.111s 243MB TooBig: too detailed: about 1,000,001 points (Edge Burn's li
+PASS preview layers_5000.svg            1.38s gap 0.223s 223MB TooBig: too detailed: about 100,000 separate shapes (Edge Bu
+PASS preview near_limit_25k_shapes.svg  0.31s gap 0.08s 142MB TooBig: too detailed: about 25,000 separate shapes (Edge Bur
+PASS preview near_limit_path_900k.svg   0.97s gap 0.123s 231MB TooBig: too detailed: about 900,001 points (Edge Burn's limi
+PASS preview nested_groups_3000.svg     32.4s gap 0.218s 286MB preview
+PASS preview paths_200k.svg             2.99s gap 0.266s 325MB TooBig: too detailed: about 1,000,000 points (Edge Burn's li
+PASS preview polyline_5M.svg            3.45s gap 0.357s 664MB TooBig: too detailed: about 5,000,000 points (Edge Burn's li
+PASS preview truncated_60MB.svg         2.13s gap 0.61s 744MB ValueError: not a valid SVG: unclosed token: line 1300003, c
+PASS open    beziers_100k.svg           1.07s draw None zoom None 221MB TooBig: too detailed: about 100,000 separate shapes (Edge Bu
+PASS open    circles_huge_radius.svg    5.52s draw None zoom None 289MB TooBig: too detailed: about 1,000,350 points (Edge Burn's li
+PASS open    embedded_image_80MB.svg    1.36s draw 0.4 zoom 0.02 734MB opened
+PASS open    engrave_4M_lines.nc        0.2s draw None zoom None 331MB TooBig: too detailed: about 4,000,005 lines (Edge Burn's lim
+PASS open    entity_bomb.svg            0.15s draw None zoom None 166MB ValueError: not a valid SVG: limit on input amplification fa
+PASS open    giant_path_1M.svg          0.72s draw None zoom None 237MB TooBig: too detailed: about 1,000,001 points (Edge Burn's li
+PASS open    layers_5000.svg            0.97s draw None zoom None 219MB TooBig: too detailed: about 100,000 separate shapes (Edge Bu
+PASS open    near_limit_25k_shapes.svg  39.21s draw 15.33 zoom 0.78 1371MB opened
+PASS open    near_limit_path_900k.svg   25.39s draw 1.29 zoom 0.45 2033MB opened
+PASS open    nested_groups_3000.svg     29.41s draw 0.3 zoom 0.04 930MB opened
+PASS open    paths_200k.svg             1.98s draw None zoom None 320MB TooBig: too detailed: about 200,000 separate shapes (Edge Bu
+PASS open    polyline_5M.svg            2.62s draw None zoom None 690MB TooBig: too detailed: about 5,000,000 points (Edge Burn's li
+PASS open    truncated_60MB.svg         1.51s draw None zoom None 742MB ValueError: not a valid SVG: unclosed token: line 1300003, c
+PASS job     test plate, browsing the huge folder mid-cut: {"finished": true, "job_s": 53.8, "watchdog_tripped": false, "ui_max_gap_s": 0.029, "starve_max_s": 0, "starve_total_s": 0, "burns": 39746, "peak_mb": 749, "previews_held_during_job": 13, "previews_made_after_job": 3}
+PASS job     10,000-shape design cutting: {"finished": false, "job_s": 25.6, "watchdog_tripped": false, "ui_max_gap_s": 0.211, "starve_max_s": 0.212, "starve_total_s": 0.21, "burns": 16479, "peak_mb": 532}
+PASS job     test plate, operator opens a huge file mid-cut: {"finished": true, "job_s": 53.7, "watchdog_tripped": false, "ui_max_gap_s": 0.043, "starve_max_s": 0.006, "starve_total_s": 0.01, "burns": 39624, "peak_mb": 137, "open_refused": true, "open_message": "information: Opening a file waits until the job has finished. Loading a large file can freeze the window for a while, and the laser watchdog stops the job when "}
+
+all passed
