@@ -44,6 +44,8 @@ class SimGrbl:
         self.t_now = 0.0
         self.powered = True
         self.frozen = False
+        self.starves: list[tuple] = []   # (t, seconds) the head sat waiting for moves mid-job (host too slow)
+        self._gap = 0.0
         self._boot()
 
     # ---------------------------------------------------------------- state
@@ -353,6 +355,16 @@ class SimGrbl:
         if self.hold and self.cur is None and not self.planner:
             self.hold = False
             self.state = "Idle"
+        # starvation: laser mode on (M3/M4), not held, nothing to do — the host isn't feeding moves fast enough.
+        # Only gaps that end with new motion count (the wait for M5 at the end of a job doesn't).
+        waiting = (self.modal["spindle"] in (3, 4) and not self.hold and self.homing_until is None
+                   and self.state != "Alarm" and self.cur is None and not self.planner)
+        if waiting:
+            self._gap += dt
+        else:
+            if self._gap > 0 and self.cur is not None and self.modal["spindle"] in (3, 4):
+                self.starves.append((round(t, 3), round(self._gap, 3)))
+            self._gap = 0.0
         if self.want_status:
             self.want_status = False
             pa = self.PLANNER - len(self.planner) - (1 if self.cur else 0)

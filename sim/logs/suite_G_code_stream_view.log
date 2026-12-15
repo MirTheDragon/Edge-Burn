@@ -1,0 +1,37 @@
+PASS every line has an object index
+PASS every preview step maps to a G-code line
+PASS each preview step's line moves to that step's end point
+PASS preview opens the Console tab
+PASS preview at 10 % shows the line being cut
+PASS   …coloured like its object on the canvas
+PASS preview at 43 % shows the line being cut
+PASS   …coloured like its object on the canvas
+PASS preview at 80 % shows the line being cut
+PASS   …coloured like its object on the canvas
+PASS closing the preview returns to the previous tab
+PASS run shows the lines actually streamed (comments stripped)
+PASS run: newest sent line at the bottom
+PASS run: executing line marked
+PASS run: Engrave lines in their object's colour (same as canvas)
+PASS run: every move line is coloured
+PASS resume: shows the re-planned lines
+PASS resume: lines keep their object's colour
+PASS stream timer stops when the job ends
+
+19 checks passed
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()

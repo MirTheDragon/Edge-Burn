@@ -22,12 +22,19 @@ covers everything from opening a file to a checked, previewed job.
 - Inkscape **layers** become layers, with their names, hidden state and locks. Groups are kept.
 - New shapes get the profile's *Default preset for imports*, usually **Cut**.
 - Files saved by Edge Burn reopen exactly as saved, with styles, cut order and every group.
+- **Size limit:** files that would need more than **2.5 million points** are refused with a message saying how
+  many they need (each point costs about 1 KB of memory while importing). Simplify them in your design program
+  (Inkscape: *Path ▸ Simplify*) or split them. The limit is `max_points` in `app.json`.
+- Opening a file **waits until a running job has finished** ([why](03-laser-safety.md#while-a-job-runs-the-window-stays-light)).
 
 ### The Files tab (project explorer)
 - Point it at a folder, local or on a network drive. Every SVG, `.eburn` and G-code file shows as a card with a
   preview in the current theme's colours. Subfolders appear as chips.
 - **Quick Access:** ★ pinned folders and ◷ the 8 most recent. Right-click to unpin or remove.
 - Right-click a card: *Open*, *Add to current job*, *Show in Explorer*, *Delete* (always asks first).
+- Previews are made one at a time in the background. Files over 500,000 points show *too big to preview* (they
+  still open if they're under the size limit above); files over the limit show *too big to open*.
+- While the laser may be on, new previews wait and the card says *preview after the job*.
 
 ### Saving
 | Command | What it does |

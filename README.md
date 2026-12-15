@@ -158,7 +158,8 @@ A failed cut can mean a ruined plate, so the streamer is built to fail safe. It 
 - a block on Windows sleep during a job;
 - resume from the exact stop point, travelling there with the laser off.
 
-It has been tested against 17 simulated failure modes; see [SIMULATION.md](SIMULATION.md).
+It has been tested against 17 simulated failure modes; see [SIMULATION.md](SIMULATION.md). The laser-off safety
+layers are tested by the [crash matrix](CRASH_MATRIX.md).
 
 ### Finds the laser, over USB or WiFi
 On start-up, Edge Burn probes the USB ports, then the network. **Discover lasers** scans every network the PC is on
@@ -454,10 +455,18 @@ While it's on, numpad keys never type into text fields. It works with NumLock on
 ---
 
 ## Testing
-Everything below runs headless; no laser is needed.
+Everything below runs headless; no laser is needed. **`python sim/system_test.py --bench`** runs all of it and writes
+[SYSTEM_TEST.md](SYSTEM_TEST.md); the latest reports are [CRASH_MATRIX.md](CRASH_MATRIX.md) (the app crashed, killed
+and frozen mid-cut in 23 ways), [STRESS_TEST.md](STRESS_TEST.md) (huge and hostile files) and
+[BENCHMARK.md](BENCHMARK.md) (speed of every stage).
 
 | Command | What it covers |
 |---|---|
+| `python sim/system_test.py` | everything below in one go, with a summary report (`--bench` adds the benchmark) |
+| `python sim/crash_matrix_test.py` | the real app, mid-cut on the simulated laser, crashed / killed / frozen / closed in 23 ways over WiFi and USB: how long the laser kept burning and which safety layer stopped it → [CRASH_MATRIX.md](CRASH_MATRIX.md) |
+| `python sim/stress_svg_test.py` | huge and hostile files (200,000 paths, 5 million points, 3,000 nested groups, entity bombs …) in the Files tab, the editor and during a job → [STRESS_TEST.md](STRESS_TEST.md) |
+| `python sim/benchmark.py` | import / order / G-code speed, streaming line rates over USB and WiFi, canvas frame times → [BENCHMARK.md](BENCHMARK.md) |
+| `python sim/order_equiv_test.py` | the fast auto order gives exactly the original order: 546 checks |
 | `python sim/ui_test.py sim/ui_project` | drives the whole window with mouse and keyboard: 50 checks, frame times, a video |
 | `python sim/layers_menu_test.py` | layers, grouping, ungrouping, right-click menus, styles and group and style colours in canvas, list and preview: 42 checks |
 | `python sim/laser_safety_test.py` | arming gate, job-end laser off, idle monitor, and the freeze / crash watchdogs against the laser simulator over WiFi and USB: 32 checks |

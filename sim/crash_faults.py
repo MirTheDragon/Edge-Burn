@@ -1,0 +1,90 @@
+"""Faults the crash matrix injects into a running Edge Burn (see crash_matrix_test.py).
+
+Each kind is something that really happens to a desktop app on a laser PC. inject() runs on the UI thread
+of the app under test (sim/_stress_child.py), mid-job, with the laser burning.
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import signal
+import sys
+import time
+
+KINDS = {
+    "none": "nothing (baseline: the laser keeps burning)",
+    "kill9": "killed from outside (Task Manager 'End task', out-of-memory killer)",
+    "segfault": "native crash inside a library (access violation / SIGSEGV)",
+    "hard_exit": "process exits at once, no cleanup (os._exit)",
+    "exception": "unhandled Python error in an event handler",
+    "memory_error": "memory runs out inside an event handler (MemoryError)",
+    "freeze_sleep": "UI thread blocked in a call that waits (other threads still run)",
+    "freeze_gil": "UI thread stuck in native code holding Python's lock (watchdog thread can't run)",
+    "sigstop": "whole app frozen (suspended: debugger, OS hang) — every thread stops",
+    "sigstop_cont": "whole app frozen 8 s, then wakes up again",
+    "os_shutdown": "Windows shuts down / logs off: the session-end hook runs, then the OS ends the process",
+    "close_yes": "window closed, operator answers 'Stop it and exit' = Yes",
+    "close_no": "window closed, operator answers No (job must carry on)",
+    "watchdog_killed": "watchdog process killed, then the app is killed 3 s later",
+}
+
+
+def _later(app, fn, ms=0):
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(ms, fn)
+
+
+def inject(kind: str, w, app):
+    freeze_s = float(os.environ.get("EB_FREEZE_S", 20))
+    if kind == "none":
+        return
+    if kind == "kill9":
+        os.kill(os.getpid(), signal.SIGKILL)
+    elif kind == "segfault":
+        ctypes.string_at(0)                                   # read address 0: SIGSEGV
+    elif kind == "hard_exit":
+        os._exit(3)
+    elif kind == "exception":
+        def boom():
+            raise RuntimeError("injected test error in an event handler")
+        _later(app, boom)
+    elif kind == "memory_error":
+        def hog():
+            bytearray(1 << 46)                                # 64 TiB: refused at once → MemoryError
+        _later(app, hog)
+    elif kind == "freeze_sleep":
+        time.sleep(freeze_s)
+    elif kind == "freeze_gil":
+        n = int(freeze_s * 6.2e7)                             # ~16 ns per element on the test VM
+        sum(range(n))                                         # C loop, never releases Python's lock
+    elif kind in ("sigstop", "sigstop_cont"):
+        os.kill(os.getpid(), signal.SIGSTOP)                  # the parent sends SIGCONT (or kills us)
+    elif kind == "os_shutdown":           # main.py connects commitDataRequest (session end) to grbl.shutdown
+        w.grbl.shutdown()
+        os._exit(0)                       # Windows then ends the process
+    elif kind in ("close_yes", "close_no"):
+        from PySide6.QtWidgets import QMessageBox
+        ans = QMessageBox.Yes if kind == "close_yes" else QMessageBox.No
+        QMessageBox.question = staticmethod(lambda *a, **k: ans)
+        w._confirm_discard = lambda: True
+        w.close()
+        if kind == "close_yes":                               # last window closed: the app exits
+            _later(app, app.quit)
+            app.exec()
+            print('{"phase": "exited"}', flush=True)
+            os._exit(0)
+    elif kind == "watchdog_killed":
+        p = w.grbl.wdp.p
+        if p is not None:
+            os.kill(p.pid, signal.SIGKILL)
+        print('{"phase": "watchdog_proc_killed", "pid": %d}' % (p.pid if p else -1), flush=True)
+
+        def then_crash():
+            alive = w.grbl.wdp.alive()
+            pid = w.grbl.wdp.p.pid if w.grbl.wdp.p else -1
+            print('{"phase": "before_app_kill", "watchdog_alive": %s, "watchdog_pid": %d}'
+                  % ("true" if alive else "false", pid), flush=True)
+            os.kill(os.getpid(), signal.SIGKILL)
+        _later(app, then_crash, 3000)
+    else:
+        raise ValueError(f"unknown fault kind {kind!r}")

@@ -166,7 +166,8 @@ class Shape:
         return sum(1 for pl in self.polys if not is_closed(pl))
 
     def bbox(self):
-        return bbox(self.world())
+        b = bbox(self.polys)                    # same numbers as bbox(world()), without copying every point
+        return None if b is None else (b[0] + self.x, b[1] + self.y, b[2] + self.x, b[3] + self.y)
 
     def to_dict(self):
         return {"id": self.id, "name": self.name, "preset": self.preset, "x": self.x, "y": self.y,
@@ -358,21 +359,118 @@ def point_in_poly(pt: Point, pl: Polyline) -> bool:
     return inside
 
 
+class _Geo:
+    """Per-shape geometry for containment tests, computed once (world copy, closed loops, areas, sample)."""
+    __slots__ = ("big", "big_area", "max_closed", "sample")
+
+    def __init__(self, s: Shape):
+        world = s.world()
+        loops = [pl for pl in world if is_closed(pl)]
+        self.big = max(loops, key=poly_area) if loops else None
+        self.big_area = poly_area(self.big) if loops else 0.0
+        self.max_closed = max((poly_area(pl) for pl in loops), default=0)
+        pts = [p for pl in world for p in pl]
+        self.sample = pts[::max(1, len(pts) // 40)]
+
+
+def _box_in(ob, ib) -> bool:
+    return ob[0] <= ib[0] and ob[1] <= ib[1] and ob[2] >= ib[2] and ob[3] >= ib[3]
+
+
+def _geo_contains(go: _Geo, gi: _Geo) -> bool:
+    if go.big is None or go.big_area <= gi.max_closed:
+        return False
+    big = go.big
+    return all(point_in_poly(p, big) for p in gi.sample)
+
+
 def contains(outer: Shape, inner: Shape) -> bool:
     """True if every point of inner lies inside one of outer's closed loops (true geometry, not bounding box)."""
     ob, ib = outer.bbox(), inner.bbox()
-    if not ob or not ib or not (ob[0] <= ib[0] and ob[1] <= ib[1] and ob[2] >= ib[2] and ob[3] >= ib[3]):
+    if not ob or not ib or not _box_in(ob, ib):
         return False
-    loops = [pl for pl in outer.world() if is_closed(pl)]
-    if not loops:
-        return False
-    pts = [p for pl in inner.world() for p in pl]
-    step = max(1, len(pts) // 40)
-    sample = pts[::step]
-    big = max(loops, key=poly_area)
-    if poly_area(big) <= max((poly_area(pl) for pl in inner.world() if is_closed(pl)), default=0):
-        return False
-    return all(point_in_poly(p, big) for p in sample)
+    return _geo_contains(_Geo(outer), _Geo(inner))
+
+
+def _containment(shapes: list[Shape], boxes: list) -> list[list[int]]:
+    """outers[j] = indexes of the shapes that contain shape j. A coarse grid over the bounding boxes finds the
+    candidates, so this stays close to linear for files with thousands of parts (it was all-pairs)."""
+    n = len(shapes)
+    outers: list[list[int]] = [[] for _ in range(n)]
+    valid = [i for i in range(n) if boxes[i]]
+    if len(valid) < 2:
+        return outers
+    x0 = min(boxes[i][0] for i in valid); y0 = min(boxes[i][1] for i in valid)
+    x1 = max(boxes[i][2] for i in valid); y1 = max(boxes[i][3] for i in valid)
+    cell = max(x1 - x0, y1 - y0, 1e-6) / 64.0
+    grid: dict[tuple[int, int], list[int]] = {}
+    wide: list[int] = []                                   # shapes spanning many cells: checked against all
+    for i in valid:
+        b = boxes[i]
+        ca, cb = int((b[0] - x0) / cell), int((b[2] - x0) / cell)
+        ra, rb = int((b[1] - y0) / cell), int((b[3] - y0) / cell)
+        if (cb - ca + 1) * (rb - ra + 1) > 256:
+            wide.append(i)
+            continue
+        for cx in range(ca, cb + 1):
+            for cy in range(ra, rb + 1):
+                grid.setdefault((cx, cy), []).append(i)
+    geo: dict[int, _Geo] = {}
+
+    def g(i):
+        r = geo.get(i)
+        if r is None:
+            r = geo[i] = _Geo(shapes[i])
+        return r
+
+    for j in valid:
+        b = boxes[j]
+        cands = grid.get((int((b[0] - x0) / cell), int((b[1] - y0) / cell)), [])
+        for i in (cands + wide) if wide else cands:
+            if i != j and _box_in(boxes[i], b) and _geo_contains(g(i), g(j)):
+                outers[j].append(i)
+    return outers
+
+
+class _NearestGrid:
+    """Ready shapes by position, for the "nearest" order: exact nearest-centre query, ties by original index."""
+
+    def __init__(self, cell: float):
+        self.cell = max(cell, 1e-6)
+        self.cells: dict[tuple[int, int], set] = {}
+        self.pts: dict[int, tuple[float, float]] = {}
+
+    def _k(self, p):
+        return int(math.floor(p[0] / self.cell)), int(math.floor(p[1] / self.cell))
+
+    def add(self, i, p):
+        self.pts[i] = p
+        self.cells.setdefault(self._k(p), set()).add(i)
+
+    def remove(self, i):
+        p = self.pts.pop(i)
+        c = self.cells[self._k(p)]
+        c.discard(i)
+        if not c:
+            del self.cells[self._k(p)]
+
+    def nearest(self, pos):
+        if not self.pts:
+            return None
+        kx, ky = self._k(pos)
+        best = None
+        r = 0
+        while True:
+            for cx in range(kx - r, kx + r + 1):
+                for cy in (range(ky - r, ky + r + 1) if cx in (kx - r, kx + r) else (ky - r, ky + r)):
+                    for i in self.cells.get((cx, cy), ()):
+                        q = self.pts[i]
+                        d = math.hypot(pos[0] - q[0], pos[1] - q[1])
+                        if best is None or (d, i) < best:
+                            best = (d, i)
+            if best is not None and r * self.cell > best[0]:      # every unseen point is farther
+                return best[1]
+            r += 1
 
 
 def auto_order(shapes: list[Shape], presets: dict[str, Preset], mode: str = "bottom_rl",
@@ -381,22 +479,26 @@ def auto_order(shapes: list[Shape], presets: dict[str, Preset], mode: str = "bot
     1. a shape is never cut before every shape inside it is done (parts can't drop or shift early);
     2. optionally, all fill-engraving runs before any line work;
     3. among the shapes that are free to go, lower style priority ("Order" in the style editor) runs first,
-       so e.g. Score (20) comes before Cut (40)."""
+       so e.g. Score (20) comes before Cut (40).
+    Ties go to the earlier shape in the list. Runs in about n·log n (heaps of ready shapes)."""
+    import heapq
     if not shapes:
         return []
-    inside: dict[str, set] = {s.id: set() for s in shapes}     # s.id -> ids of shapes inside s
-    for a in shapes:
-        for b in shapes:
-            if a is not b and contains(a, b):
-                inside[a.id].add(b.id)
+    n = len(shapes)
+    boxes = [s.bbox() for s in shapes]
+    outers = _containment(shapes, boxes)
+    pending = [0] * n                                      # inner shapes not cut yet
+    for j in range(n):
+        for i in outers[j]:
+            pending[i] += 1
 
     def group(s):
         p = presets.get(s.preset)
         return (0 if (engrave_first and p and p.mode == "fill") else 1, p.priority if p else 50)
 
-    def sweep_key(s):
-        b = s.bbox() or (0, 0, 0, 0)
-        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    def sweep_key(b):
+        cx = (b[0] + b[2]) / 2
+        cy = (b[1] + b[3]) / 2
         bx, by = math.floor(b[1] / band), math.floor(b[0] / band)
         return {
             "bottom_rl": (bx, -cx), "bottom_lr": (bx, cx),
@@ -404,30 +506,56 @@ def auto_order(shapes: list[Shape], presets: dict[str, Preset], mode: str = "bot
             "left_bu": (by, cy), "right_bu": (-math.floor(b[2] / band), cy),
         }.get(mode, (bx, -cx))
 
-    done: set = set()
-    out: list[Shape] = []
-    remaining = list(shapes)
-    pos = (0.0, 0.0)
-    while remaining:
-        ready = [s for s in remaining if inside[s.id] <= done or
-                 all(i in done or i not in {r.id for r in remaining} for i in inside[s.id])]
-        if not ready:                     # containment cycle (identical shapes) — fall back
-            ready = remaining
-        g = min(group(s) for s in ready)
-        ready = [s for s in ready if group(s) == g]
-        if mode == "nearest":
-            def d(s):
-                b = s.bbox() or (0, 0, 0, 0)
-                return dist(pos, ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
-            nxt = min(ready, key=d)
+    zero = (0, 0, 0, 0)
+    groups = [group(s) for s in shapes]
+    centre = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in (bb or zero for bb in boxes)]
+    nearest = mode == "nearest"
+    heaps: dict[tuple, list] = {}
+    grids: dict[tuple, _NearestGrid] = {}
+    if nearest:
+        valid = [b for b in boxes if b]
+        span = max((max(b[2] for b in valid) - min(b[0] for b in valid)) if valid else 1.0,
+                   (max(b[3] for b in valid) - min(b[1] for b in valid)) if valid else 1.0)
+        cell = max(span / max(1.0, math.sqrt(n)), 1e-3)
+
+    def release(i):
+        gk = groups[i]
+        if nearest:
+            if gk not in grids:
+                grids[gk] = _NearestGrid(cell)
+            grids[gk].add(i, centre[i])
         else:
-            nxt = min(ready, key=sweep_key)
-        out.append(nxt)
-        done.add(nxt.id)
-        remaining.remove(nxt)
-        b = nxt.bbox()
-        if b:
-            pos = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+            heapq.heappush(heaps.setdefault(gk, []), (sweep_key(boxes[i] or zero), i))
+
+    for i in range(n):
+        if pending[i] == 0:
+            release(i)
+    out: list[Shape] = []
+    done = [False] * n
+    pos = (0.0, 0.0)
+    while len(out) < n:
+        live = [gk for gk, h in (grids.items() if nearest else heaps.items()) if (h.pts if nearest else h)]
+        if live:
+            gk = min(live)
+            if nearest:
+                nxt = grids[gk].nearest(pos)
+                grids[gk].remove(nxt)
+            else:
+                nxt = heapq.heappop(heaps[gk])[1]
+        else:                                              # containment cycle (can't happen; be safe)
+            rest = [i for i in range(n) if not done[i]]
+            gk = min(groups[i] for i in rest)
+            rest = [i for i in rest if groups[i] == gk]
+            nxt = min(rest, key=(lambda i: (math.hypot(pos[0] - centre[i][0], pos[1] - centre[i][1]), i))
+                      if nearest else (lambda i: (sweep_key(boxes[i] or zero), i)))
+        done[nxt] = True
+        out.append(shapes[nxt])
+        for i in outers[nxt]:
+            pending[i] -= 1
+            if pending[i] == 0 and not done[i]:
+                release(i)
+        if boxes[nxt]:
+            pos = centre[nxt]
     return out
 
 

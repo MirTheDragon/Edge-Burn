@@ -1,0 +1,178 @@
+
+== Project explorer: open a folder of vector files
+PASS explorer lists vector files as cards  (5 cards)
+PASS subfolder shown as chip
+PASS natural sort (cut1, cut2 before layered)
+PASS thumbnails rendered  (5 thumbs)
+
+== Click cards to switch between files
+PASS clicking a card opens it  (panels.svg, 48 shapes)
+PASS import auto-ordered: holes before their panel
+
+== Auto order: bottom → top, right → left
+PASS bottom-right part is cut first  (first shape bbox (249.00013446, 19.000010259999982))
+PASS inner-before-outer held after re-order
+
+== Live cut preview at 5×: watch the sort order
+PASS preview bar slid in
+PASS 5× preview advances the head  (t=14.1s of 632s)
+PASS preview follows the cut order exactly  (48 shapes)
+
+== Live cut preview at 10×
+PASS speed 10× selected
+
+== Scrub the timeline back and forth
+PASS scrubbing backwards rebuilds the burn path
+PASS real-time playback runs
+PASS Esc closes preview, bar slides away
+
+== Sliding panels: hide the left panel
+PASS left panel slides closed
+
+== …and the layers panel
+PASS layers panel slides closed
+PASS canvas takes the freed space  (canvas 1642 px)
+
+== Bring both panels back (keyboard Ctrl+[ and Ctrl+])
+PASS panels restored to full width
+PASS DRO stays in the canvas corner
+
+== Edit: move a part on the canvas → layout becomes unsaved
+PASS dragging moves the shape  (dx=25.7 mm)
+PASS explorer card shows unsaved
+PASS save button names the next file  (Save as panels2.svg)
+
+== Switch file with unsaved changes → offered 'Save as panels2.svg'
+PASS asked before discarding changes
+PASS saved as next number
+PASS then opened the clicked file
+
+== Reopen panels2.svg: position, presets and order come back
+PASS moved part reloaded at its new position
+
+== Save as next again → panels3.svg
+PASS increment: panels2 → panels3
+PASS no number → adds 2  (Save as plate2.svg)
+
+== Delete a file from the explorer (with Yes confirm)
+PASS delete asks for confirmation
+PASS file removed and card gone
+
+== Layers: open the Inkscape file with layers & groups
+PASS layers + nested group imported  (Cut outlines, panelA, holes A, holeA1, holeA2, panelB)
+PASS hidden Inkscape layer stays hidden and out of the job
+
+== Hide the Engrave layer with the eye
+PASS eye toggles layer off
+PASS hidden layer's shapes leave the canvas
+PASS eye toggles back on
+
+== Lock a layer: its objects can't be selected or dragged
+PASS locked → not selectable
+PASS unlock restores
+
+== Select a group → all its objects select on the canvas
+PASS group selection selects its objects  (2 selected)
+
+== Group panelA + panelB (Ctrl+G), rename, ungroup
+PASS Ctrl+G makes a group
+PASS rename by editing
+PASS Ctrl+Shift+G ungroups
+
+== Move an object to another layer (drag & drop in the tree)
+PASS object moved into 'Cut outlines'
+
+== Apply a preset to a whole layer
+PASS every object in the layer got the preset  (5 objects)
+
+== New layer via button
+PASS + Layer adds a layer on top
+
+== Save keeps layers → reopen → same tree
+PASS layers survive save + reopen
+
+== Numpad jog mode indicator (Ctrl+5)
+PASS Ctrl+5 turns numpad jog on
+
+== Align on a cut corner: pick a corner on the canvas
+PASS click snaps to the nearest corner  ((0.0, 89.99983259999999))
+
+== Real-speed slide timing (not recorded)
+PASS left panel slide is smooth  (16 frames in 240 ms)
+PASS layers panel slide is smooth  (16 frames in 240 ms)
+
+== Explorer scroll + thumbnails for the whole folder
+| animation | frames | median | 95th pct | max |
+|---|---|---|---|---|
+| preview 5× frame | 74 | 9.5 | 12.0 | 13.1 |
+| preview 10× frame | 79 | 10.5 | 13.3 | 14.5 |
+| left panel slide | 8 | 11.2 | 15.8 | 17.3 |
+| right panel slide | 8 | 14.9 | 17.9 | 20.1 |
+| both panels slide in | 5 | 23.1 | 27.1 | 27.8 |
+| left panel slide (real speed) | 35 | 11.3 | 13.2 | 14.0 |
+| layers panel slide (real speed) | 32 | 9.3 | 11.4 | 12.5 |
+| explorer scroll | 38 | 1.7 | 3.6 | 5.1 |
+
+A frame budget of 16.7 ms is 60 fps. These numbers come from software rendering in a headless test VM (no GPU), so a Windows desktop will normally be faster.
+video: /home/claude/edge-burn/ui_test_out/ui_test.mp4 frames: 858
+eSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support raise()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()

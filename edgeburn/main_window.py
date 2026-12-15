@@ -80,6 +80,8 @@ class MainWindow(QMainWindow):
         self.grbl = Grbl(self.cfg)
         self.fault_dlg = None
         self._sync_tree = False
+        self._recompile_stale = False      # an edit during a job: recompile once the laser is off
+        self._was_busy = False
 
         self._build_menu()
         self._build_ui()
@@ -98,6 +100,9 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self._decimal_fix)
         QTimer.singleShot(0, self.canvas.fit)
         QTimer.singleShot(300, self._startup)
+        self._after_job_timer = QTimer(self, interval=1000)
+        self._after_job_timer.timeout.connect(self._after_job_check)
+        self._after_job_timer.start()
 
     def _startup(self):
         cp = Grbl.read_journal()
@@ -309,6 +314,7 @@ class MainWindow(QMainWindow):
                                      {p.name: p.color for p in self.presets},
                                      pinned=self.cfg.get("pinned_dirs", []), recent=self.cfg.get("recent_dirs", []))
         self.explorer.quickChanged.connect(self._quick_changed)
+        self.explorer.busy = lambda: self.grbl._laser_may_be_on()     # no previews while the laser may be on
         self.explorer.openRequested.connect(self.open_from_explorer)
         self.explorer.addRequested.connect(lambda p: self.load_svg(p, add=True))
         self.explorer.deleteRequested.connect(self.delete_file)
@@ -773,7 +779,35 @@ class MainWindow(QMainWindow):
     def visible_shapes(self):
         return [s for s in self.shapes if self.doc.visible(s.id, s.visible)]
 
-    def _recompile(self):
+    def _laser_busy(self) -> bool:
+        g = getattr(self, "grbl", None)
+        return bool(g and g._laser_may_be_on())
+
+    def _not_while_burning(self, what: str) -> bool:
+        """True (and tells the operator) if the laser may be on: loading a file can freeze the window for
+        seconds, and a frozen window makes the watchdog stop the laser mid-job."""
+        if not self._laser_busy():
+            return False
+        msg = (f"{what} waits until the job has finished. Loading a large file can freeze the window for a while, "
+               f"and the laser watchdog stops the job when the window freezes.")
+        self.log(msg, "err")
+        QMessageBox.information(self, "Job running", msg)
+        return True
+
+    def _after_job_check(self):
+        """Runs every second: once the laser is off, catch up on what was held back during the job."""
+        busy = self._laser_busy()
+        if self._was_busy and not busy:
+            if self._recompile_stale:
+                self._recompile()
+            self.explorer.resume_previews()
+        self._was_busy = busy
+
+    def _recompile(self, force: bool = False):
+        if self._laser_busy() and not force:       # during a job: keep the running job's data; redo it afterwards
+            self._recompile_stale = True
+            return
+        self._recompile_stale = False
         if self.gcode is not None:                 # a G-code file runs exactly as written
             self.job = self.gcode.job
         else:
@@ -1126,6 +1160,8 @@ class MainWindow(QMainWindow):
             self.load_svg(fn, add=add, confirmed=True)
 
     def open_from_explorer(self, path):
+        if self._not_while_burning("Opening a file"):
+            return
         if path.lower().endswith(GC_EXTS):
             self.load_gcode_file(path)
             return
@@ -1136,6 +1172,8 @@ class MainWindow(QMainWindow):
         self.load_svg(path)
 
     def load_svg(self, fn, add=False, confirmed=False):
+        if self._not_while_burning("Adding a file" if add else "Opening a file"):
+            return
         if not add and not confirmed and not self._confirm_discard():
             return
         if add and not self._gcode_edit_ok("add an SVG to it"):
@@ -1143,7 +1181,7 @@ class MainWindow(QMainWindow):
         if not add:
             self.gcode = None
         try:
-            shapes, notes, doc = import_svg(fn)
+            shapes, notes, doc = import_svg(fn, max_points=int(self.cfg.get("max_points", 0)) or None)
         except Exception as e:
             QMessageBox.critical(self, "Import failed", str(e))
             return
@@ -1200,11 +1238,14 @@ class MainWindow(QMainWindow):
     def load_gcode_file(self, fn, confirmed=False):
         """Open a G-code file from LaserGRBL, LightBurn, Inkscape… It runs exactly as written (arcs become short
         straight moves, everything in absolute mm); each burn shows as a locked object, layered by power/feed."""
+        if self._not_while_burning("Opening a file"):
+            return
         if not confirmed and not self._confirm_discard():
             return
         try:
-            imp = load_gcode(fn, float(self.profile.get("rapid", 3000)))
-        except OSError as e:
+            imp = load_gcode(fn, float(self.profile.get("rapid", 3000)),
+                             max_lines=int(self.cfg.get("max_points", 0)) or None)
+        except (OSError, ValueError) as e:
             QMessageBox.critical(self, "Open failed", str(e))
             return
         self._show_gcode(imp, fn)
@@ -1423,6 +1464,8 @@ class MainWindow(QMainWindow):
             self._open_project_file(fn)
 
     def _open_project_file(self, fn):
+        if self._not_while_burning("Opening a project"):
+            return
         self.gcode = None
         self.shapes, self.doc = load_project(fn)
         self._set_current(fn, dirty=False)

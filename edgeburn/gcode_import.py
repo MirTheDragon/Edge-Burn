@@ -235,6 +235,7 @@ def parse_gcode(text: str, name: str = "G-code", rapid: float = 3000.0) -> Impor
     job.line_si = [-1] * len(out)
     obj_of_run: list[int] = []
     fill_obj: dict[tuple, int] = {}
+    air_before = _air_states(out)                          # one pass (was a rescan per run: quadratic)
     for i, run in enumerate(runs):
         key = (round(run[0][6], 3), round(run[0][5], 1))
         if key not in layer_of:
@@ -264,7 +265,7 @@ def parse_gcode(text: str, name: str = "G-code", rapid: float = 3000.0) -> Impor
         for li in range(first, last + 1):
             job.line_path[li] = i
             job.line_si[li] = oi
-        job.paths.append(PathInfo(start_line=first, x=run[0][1], y=run[0][2], air=_air_at(out, first),
+        job.paths.append(PathInfo(start_line=first, x=run[0][1], y=run[0][2], air=air_before[first],
                                   shape=shapes[oi].id, s=_f(run[0][6]), f=_f(run[0][5])))
     # ---- timeline, preview, totals
     run_of_line = job.line_si
@@ -305,17 +306,36 @@ def _is_g1(line: str) -> bool:
     return line.startswith("G1")
 
 
-def _air_at(lines, idx) -> bool:
+def _air_states(lines) -> list[bool]:
+    """air_before[i]: is air assist on when line i starts (M7/M8 on, M9 off), for every line in one pass."""
+    out = []
     on = False
-    for ln in lines[:idx]:
-        if "M8" in ln.split() or "M7" in ln.split():
-            on = True
-        elif "M9" in ln.split():
-            on = False
-    return on
+    for ln in lines:
+        out.append(on)
+        if "M" in ln:
+            w = ln.split()
+            if "M8" in w or "M7" in w:
+                on = True
+            elif "M9" in w:
+                on = False
+    out.append(on)
+    return out
 
 
-def load_gcode(path: str, rapid: float = 3000.0) -> Imported:
+def _air_at(lines, idx) -> bool:
+    return _air_states(lines[:idx])[-1]
+
+
+MAX_LINES = 2_500_000          # ~1 KB of memory per line once imported; bigger files are refused
+PREVIEW_MAX_LINES = 500_000
+
+
+def load_gcode(path: str, rapid: float = 3000.0, max_lines: int | None = None) -> Imported:
+    from .svg_import import TooBig
+    limit = max_lines or MAX_LINES
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         text = f.read()
+    n = text.count("\n") + 1
+    if n > limit:
+        raise TooBig(n, limit, "lines")
     return parse_gcode(text, os.path.basename(path), rapid)

@@ -24,15 +24,21 @@ from sim_grbl import SimGrbl  # noqa: E402
 
 def _dump_events(a, dev, now_sim, state):
     """--events FILE: the sim's safety log as JSON, refreshed ~4x a second (for the watchdog tests)."""
-    if not a.events or now_sim - state.get("t", -1) < 0.25:
+    if not a.events or now_sim - state.get("t", -1) < a.dump_interval:
         return
     state["t"] = now_sim
     import json
     tmp = a.events + ".tmp"
     with open(tmp, "w") as f:
         json.dump({"now": now_sim, "events": dev.events, "burns": len(dev.burns), "last_burn_t": dev.last_burn_t,
-                   "spindle": dev.modal["spindle"], "S": dev.modal["S"], "state": dev.state}, f)
+                   "spindle": dev.modal["spindle"], "S": dev.modal["S"], "state": dev.state,
+                   "starves": dev.starves, "pos": dev.belief}, f)
     os.replace(tmp, a.events)
+    if a.burns and now_sim - state.get("tb", -9) >= 1.0:       # --burns FILE: every burned segment (plate check)
+        state["tb"] = now_sim
+        with open(a.burns + ".tmp", "w") as f:
+            f.write(repr(dev.burns))
+        os.replace(a.burns + ".tmp", a.burns)
 
 
 def run_tcp(a):
@@ -106,6 +112,9 @@ def run_serial(a):
     tty.setraw(m)
     tty.setraw(s)
     name = os.ttyname(s)
+    if a.share_pty:                                   # let an unprivileged app user open it (exclusive-lock tests)
+        os.chmod(name, 0o666)
+    os.close(s)                       # like a real USB port: only the app holds it (else Linux keeps its lock)
     print(f"SERIAL {name}", flush=True)
     if a.name_file:
         with open(a.name_file, "w") as f:
@@ -116,6 +125,7 @@ def run_serial(a):
     BPS = a.baud / 10.0
     t0 = last = time.monotonic()
     rx_free = tx_free = t0
+    excl_clear_t = 0.0
     inq: deque = deque()
     dump_state = {}
     os.set_blocking(m, False)
@@ -127,6 +137,19 @@ def run_serial(a):
                 data = os.read(m, 4096)
             except OSError:
                 data = b""
+                # nobody has the port open (the app died). A real USB serial device forgets an exclusive lock
+                # (TIOCEXCL) on its last close; a pty keeps it while our end is open, so clear it ourselves.
+                if now - excl_clear_t > 0.2:
+                    excl_clear_t = now
+                    try:
+                        import fcntl
+                        import termios
+                        fd = os.open(name, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+                        fcntl.ioctl(fd, termios.TIOCNXCL)
+                        os.close(fd)
+                    except OSError:
+                        pass
+                time.sleep(0.002)
             for b in data:                             # each byte arrives after its time on the wire
                 rx_free = max(rx_free, now) + 1 / BPS
                 inq.append((rx_free, bytes([b])))
@@ -158,5 +181,8 @@ if __name__ == "__main__":
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--name-file", default="")
     ap.add_argument("--events", default="", help="write the safety event log (JSON) here")
+    ap.add_argument("--burns", default="", help="write every burned segment here (Python literal, ~1/s)")
+    ap.add_argument("--dump-interval", type=float, default=0.25, help="seconds between --events refreshes")
+    ap.add_argument("--share-pty", action="store_true", help="serial: make the port openable by any user")
     a = ap.parse_args()
     run_tcp(a) if a.mode == "tcp" else run_serial(a)

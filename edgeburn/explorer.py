@@ -46,15 +46,15 @@ class _ThumbJob(QRunnable):
         img.fill(QColor(sc_.get("bg", theme.BG0)))
         try:
             if self.path.lower().endswith((".nc", ".gcode", ".gc", ".ngc", ".tap", ".cnc")):
-                from .gcode_import import load_gcode
-                imp = load_gcode(self.path)
+                from .gcode_import import load_gcode, PREVIEW_MAX_LINES
+                imp = load_gcode(self.path, max_lines=PREVIEW_MAX_LINES)
                 shapes, doc = imp.shapes, imp.doc
             elif self.path.lower().endswith((".eburn", ".ecut")):
                 from .model import load_project
                 shapes, doc = load_project(self.path)
             else:
-                from .svg_import import import_svg
-                shapes, _, doc = import_svg(self.path)
+                from .svg_import import import_svg, PREVIEW_MAX_POINTS
+                shapes, _, doc = import_svg(self.path, max_points=PREVIEW_MAX_POINTS)
             polys = []
             colors, skip = sc_.get("colors", {}), sc_.get("skip", ())
             node = doc.node_colors(list(sc_["groups"])) if sc_.get("by_group") and sc_.get("groups") else {}
@@ -74,24 +74,45 @@ class _ThumbJob(QRunnable):
                 sc = min((THUMB.width() - 2 * pad) / max(x1 - x0, 1e-6), (THUMB.height() - 2 * pad) / max(y1 - y0, 1e-6))
                 ox = (THUMB.width() - (x1 - x0) * sc) / 2
                 oy = (THUMB.height() - (y1 - y0) * sc) / 2
+                # decimate to the card's pixels first: a Qt draw call holds Python's lock for its whole length, so
+                # one huge drawPolyline here would freeze the window (and the laser watchdog's heartbeat) for seconds
+                H = THUMB.height()
+                lines = {}
+                for col, pl in polys:
+                    out, lx, ly = [], None, None
+                    for x, y in pl:
+                        px, py = ox + (x - x0) * sc, H - (oy + (y - y0) * sc)
+                        if lx is None or abs(px - lx) + abs(py - ly) >= 0.6:
+                            out.append(QPointF(px, py))
+                            lx, ly = px, py
+                    if len(out) == 1:
+                        out.append(QPointF(out[0].x() + 0.5, out[0].y()))
+                    lines.setdefault(col, []).append(out)
                 p = QPainter(img)
                 p.setRenderHint(QPainter.Antialiasing)
-                for col, pl in polys:
+                for col, pls in lines.items():
                     p.setPen(QPen(QColor(col), 1.1))
-                    pts2 = [QPointF(ox + (x - x0) * sc, THUMB.height() - (oy + (y - y0) * sc)) for x, y in pl]
-                    p.drawPolyline(pts2)
+                    for pts2 in pls:
+                        p.drawPolyline(pts2)
                 p.end()
-        except Exception:
+        except Exception as e:
+            from .svg_import import TooBig
             p = QPainter(img)
             p.setPen(QColor(theme.WARN))
-            p.drawText(img.rect(), Qt.AlignCenter, "can't preview")
+            txt = "too big to preview\n— opens if under the limit —" if isinstance(e, TooBig) else "can't preview"
+            if isinstance(e, TooBig) and e.points > (2_500_000):
+                txt = f"too big to open\n{e.points / 1e6:.1f} M {'lines' if 'lines' in str(e) else 'points'}"
+            p.drawText(img.rect(), Qt.AlignCenter, txt)
             p.end()
         try:
             THUMB_DIR.mkdir(parents=True, exist_ok=True)
             img.save(str(_thumb_file(self.path, self.mtime, self.key)))
         except Exception:
             pass
-        self.sig.ready.emit(self.path, self.mtime, img, self.key)
+        try:
+            self.sig.ready.emit(self.path, self.mtime, img, self.key)
+        except RuntimeError:                     # the window closed while this preview was being made
+            pass
 
 
 def _thumb_file(path, mtime, key=""):
@@ -146,7 +167,7 @@ class CardDelegate(QStyledItemDelegate):
         else:
             p.fillRect(tr, QColor(theme.BG0))
             p.setPen(QColor(theme.TEXT_DIM))
-            p.drawText(tr, Qt.AlignCenter, "…")
+            p.drawText(tr, Qt.AlignCenter, "preview after the job" if path in self.ex.deferred else "…")
         p.restore()
         y = tr.bottom() + 6
         f.setPointSizeF(9.5)
@@ -197,7 +218,9 @@ class FileExplorer(QWidget):
         self.cache: dict[str, tuple[float, str, QImage]] = {}
         self.pending: set[str] = set()
         self.pool = QThreadPool(self)
-        self.pool.setMaxThreadCount(max(2, min(4, QThreadPool.globalInstance().maxThreadCount())))
+        self.pool.setMaxThreadCount(1)            # one preview at a time: bounded memory, the UI thread keeps up
+        self.busy = lambda: False                 # set by the window: True while the laser may be on
+        self.deferred: set[str] = set()           # previews held back during a job
         self.sig = _ThumbSignals()
         self.sig.ready.connect(self._thumb_ready)
 
@@ -440,6 +463,9 @@ class FileExplorer(QWidget):
             return
         if self.folder and self.folder in self.watcher.directories():
             self.watcher.removePath(self.folder)
+        self.pool.clear()                         # previews queued for the old folder: not needed any more
+        self.pending.clear()
+        self.deferred.clear()
         self.folder = os.path.normpath(folder)
         self.path_le.setText(self.folder)
         self.watcher.addPath(self.folder)
@@ -526,6 +552,9 @@ class FileExplorer(QWidget):
                 self.cache[path] = (mtime, sk, img)
                 return img
         key = f"{path}|{mtime}|{sk}"
+        if self.busy():                           # laser on: previews wait (they compete with the streamer)
+            self.deferred.add(path)
+            return c[2] if c else None
         if key not in self.pending:
             self.pending.add(key)
             job = _ThumbJob(path, mtime, dict(self.scheme), self.sig)
@@ -551,6 +580,12 @@ class FileExplorer(QWidget):
     @colors.setter
     def colors(self, v):
         self.set_scheme(v, self.scheme["skip"], self.scheme["by_group"], self.scheme["groups"], self.scheme["bg"])
+
+    def resume_previews(self):
+        """The job ended: make the previews that were held back."""
+        if self.deferred and not self.busy():
+            self.deferred.clear()
+            self.list.viewport().update()
 
     def _thumb_ready(self, path, mtime, img, key=""):
         self.pending.discard(f"{path}|{mtime}|{key}")

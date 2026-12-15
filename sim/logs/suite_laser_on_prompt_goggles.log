@@ -1,0 +1,15 @@
+PASS Enter, Return, Space, Y do not arm
+PASS no checkboxes: a red warning instead
+PASS …in red
+PASS the slider and buttons can't take keyboard focus
+PASS no default button
+PASS a drag that stops short slides back, nothing armed
+PASS clicking on her face (no drag) does nothing
+PASS goggles all the way onto the face arms
+PASS Esc cancels (laser stays off)
+PASS $32=0 shows the laser-mode warning
+PASS …and not when laser mode is on
+
+11 checks passed
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()

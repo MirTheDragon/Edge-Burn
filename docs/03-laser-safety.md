@@ -58,7 +58,9 @@ Every line goes through one choke point before it reaches the laser:
 | What fails | Who notices | What happens | Time until dark (simulated) |
 |---|---|---|---|
 | Edge Burn's window **freezes** (busy, deadlocked) | a **watchdog thread** inside Edge Burn, fed a heartbeat every 0.1 s by the window | after 2 s without a heartbeat during a job, it writes directly to the open connection: feed hold `!`, wait 0.45 s, reset `Ctrl-X`, wait 0.35 s, `M5` | about 2 s |
-| Edge Burn **crashes** or is **killed** | a **separate watchdog process** started with Edge Burn, fed heartbeats through a pipe | if the pipe closes during a job, or the heartbeat stops for 4 s, it opens its own connection to the laser (USB or WiFi) and sends the same stop sequence, retrying for up to 20 s | about 0.3 s |
+| Edge Burn **crashes** or is **killed** | a **separate watchdog process** started with Edge Burn, fed heartbeats through a pipe | if the pipe closes during a job, or the heartbeat stops for 4 s, it opens its own connection to the laser (USB or WiFi) and sends the same stop sequence, retrying for up to 20 s | about 0.2 s |
+| Edge Burn **freezes completely** (every thread stops, or it hangs inside native code) | the watchdog process | the heartbeat stops: after 4 s it sends the stop sequence. Over USB it can only do that once the frozen app lets go of the port (Windows locks COM ports to one program), so here the machine side below ends burning, and Edge Burn's own watchdog thread stops the job the moment the app wakes up | under 5 s |
+| The **watchdog process** itself is killed or crashes | Edge Burn | starts a new one within a second and tells it about the running job | — |
 | An **unhandled error** in Edge Burn during a job | the error handler | sends the stop sequence before showing the error | immediately |
 | You **close** Edge Burn, or Windows **shuts down / logs off** | the app's exit hooks | laser off and disconnect before exiting | immediately |
 | The laser reports it's **on with no job running** | the idle monitor (reads the `A:S`/`A:C` field of GRBL's status) | sends `M5` and tells you | under 2 s |
@@ -66,6 +68,10 @@ Every line goes through one choke point before it reaches the laser:
 
 The last line is why `$32=1` matters. With laser mode off, a job cut short leaves the laser at its last power
 until the controller is reset.
+
+Every row is tested on every update by the **crash matrix** (`sim/crash_matrix_test.py`): the real Edge Burn is
+crashed, killed, frozen and closed mid-cut on the simulated laser in 23 ways, over WiFi and USB, and the simulated
+controller measures how long the laser kept burning. Latest results: [CRASH_MATRIX.md](../CRASH_MATRIX.md).
 
 The watchdog process writes everything it does to `%USERPROFILE%\.edge_burn\watchdog.log`. The setting
 `watchdog_process` in `app.json` can switch it off for debugging. Leave it on.
@@ -85,6 +91,16 @@ These protect the cut itself rather than the beam:
 - **No sleep:** Windows sleep is blocked while a job runs.
 
 Details: [chapter 5, Interruptions and resume](05-running-a-job.md#interruptions-and-resume).
+
+### While a job runs, the window stays light
+A window that freezes for 2 s makes the watchdog stop the job, so while the laser may be on Edge Burn avoids work
+that could freeze it:
+- **Opening or adding a file waits** until the job has finished (you get a message saying so). Importing a large
+  file can take many seconds.
+- **File-card previews pause** ("preview after the job") and are made once the laser is off.
+- **Edits don't recompile** the job until it has finished: the running job keeps its own G-code and progress view.
+- **Big designs draw batched**: from 400 shapes the canvas draws them as one cached picture, so the moving laser
+  head costs the same with 50,000 shapes as with 50.
 
 ---
 

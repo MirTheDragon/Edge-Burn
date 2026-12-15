@@ -13,15 +13,84 @@ from __future__ import annotations
 import io
 import math
 import re
+import sys
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
-from svgelements import SVG, Path, Shape as SvgShape, Group, Move, Line, Close
+from svgelements import (SVG, Path, Shape as SvgShape, Group, Move, Line, Close, CubicBezier,
+                         QuadraticBezier, Arc)
 
 from .model import Shape, bbox, is_closed
 from .doc import Doc, GroupNode
 
 PX_TO_MM = 25.4 / 96.0
+MAX_POINTS = 2_500_000      # bigger files are refused with a clear message instead of using GBs of memory
+PREVIEW_MAX_POINTS = 500_000  # preview cards: lower, so browsing a folder never costs more than a few 100 MB
+MAX_DEPTH = 5000            # group nesting
+
+
+class TooBig(ValueError):
+    """The file would need more points (or memory) than Edge Burn allows. Message is shown to the user."""
+
+    def __init__(self, points: int, limit: int, what: str = "points"):
+        self.points, self.limit = points, limit
+        how = ("Simplify it in your design program (Inkscape: Path ▸ Simplify), or split it into smaller files."
+               if what == "points" else "Split the job into smaller files in the program that made it.")
+        super().__init__(f"too detailed: about {points:,} {what} (Edge Burn's limit is {limit:,}). {how}")
+
+
+_NUM = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
+_CMD = re.compile(r"[MLHVCSQTAZmlhvcsqtaz]")
+
+
+def _point_fn(seg):
+    """Fast evaluator for a curve segment (svgelements' point() costs ~25 µs a call; this ~1 µs)."""
+    try:
+        if isinstance(seg, CubicBezier):
+            x0, y0 = float(seg.start.x), float(seg.start.y)
+            x1, y1 = float(seg.control1.x), float(seg.control1.y)
+            x2, y2 = float(seg.control2.x), float(seg.control2.y)
+            x3, y3 = float(seg.end.x), float(seg.end.y)
+
+            def f(t):
+                u = 1.0 - t
+                a, b, c, d = u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t
+                return a * x0 + b * x1 + c * x2 + d * x3, a * y0 + b * y1 + c * y2 + d * y3
+            return f
+        if isinstance(seg, QuadraticBezier):
+            x0, y0 = float(seg.start.x), float(seg.start.y)
+            x1, y1 = float(seg.control.x), float(seg.control.y)
+            x2, y2 = float(seg.end.x), float(seg.end.y)
+
+            def f(t):
+                u = 1.0 - t
+                a, b, c = u * u, 2 * u * t, t * t
+                return a * x0 + b * x1 + c * x2, a * y0 + b * y1 + c * y2
+            return f
+        if isinstance(seg, Arc) and not (seg.start == seg.end and seg.sweep == 0):
+            t0, sw = float(seg.get_start_t()), float(seg.sweep)
+            rot = float(seg.get_rotation())
+            a, b = float(seg.rx), float(seg.ry)
+            cx, cy = float(seg.center.x), float(seg.center.y)
+            cr, sr = math.cos(rot), math.sin(rot)
+            sx, sy, ex, ey = float(seg.start.x), float(seg.start.y), float(seg.end.x), float(seg.end.y)
+
+            def f(t):
+                if t <= 0.0:
+                    return sx, sy
+                if t >= 1.0:
+                    return ex, ey
+                ang = t0 + sw * t
+                ct, st = math.cos(ang), math.sin(ang)
+                return cx + a * ct * cr - b * st * sr, cy + a * ct * sr + b * st * cr
+            return f
+    except Exception:
+        pass
+
+    def slow(t):
+        q = seg.point(t)
+        return float(q.x), float(q.y)
+    return slow
 CURVE_TOL_MM = 0.01        # max distance between the true curve and its straight segments (beam is ~0.08 mm)
 MIN_SEG_MM = 0.05
 
@@ -33,9 +102,7 @@ def _adaptive(seg, tol_mm=None):
     minseg = MIN_SEG_MM / PX_TO_MM
     out = []
 
-    def pt(t):
-        p = seg.point(t)
-        return float(p.x), float(p.y)
+    pt = _point_fn(seg)
 
     def rec(t0, p0, t1, p1, depth):
         tm = (t0 + t1) / 2
@@ -107,8 +174,21 @@ def _scan_raw(data: bytes):
     root = tree.getroot()
     info: dict[str, dict] = {}
     n = 0
+    est = 0                                         # rough point count, before the expensive parse
+    depth, stack = 0, [(root, 0)]
+    while stack:                                    # nesting depth, without recursion
+        el, d = stack.pop()
+        depth = max(depth, d)
+        stack.extend((c, d + 1) for c in el)
     for el in root.iter():
         tag = _local(el.tag)
+        if tag == "path":
+            d = el.get("d", "")
+            est += max(sum(1 for _ in _NUM.finditer(d)) // 2, sum(1 for _ in _CMD.finditer(d)))
+        elif tag in ("polyline", "polygon"):
+            est += sum(1 for _ in _NUM.finditer(el.get("points", ""))) // 2
+        elif tag in SHAPE_TAGS:
+            est += 5
         if tag not in SHAPE_TAGS and tag != "g":
             continue
         if not el.get("id"):
@@ -127,13 +207,26 @@ def _scan_raw(data: bytes):
                 el.set("display", "inline")
             if el.get("visibility") in ("hidden", "collapse"):
                 el.set("visibility", "visible")
-    rinfo = {"bed_h": root.get("data-ec-bed-h")}
+    rinfo = {"bed_h": root.get("data-ec-bed-h"), "points": est, "depth": depth}
+    if depth > MAX_DEPTH:
+        raise ValueError(f"groups are nested {depth:,} deep (Edge Burn supports up to {MAX_DEPTH:,})")
     buf = io.BytesIO()
     tree.write(buf, encoding="utf-8", xml_declaration=True)
     return buf.getvalue(), info, rinfo
 
 
-def import_svg(filename: str) -> tuple[list[Shape], list[str], Doc]:
+def import_svg(filename: str, max_points: int | None = None) -> tuple[list[Shape], list[str], Doc]:
+    """max_points: refuse files that would need more (default MAX_POINTS); raises TooBig with a user message."""
+    limit = max_points or MAX_POINTS
+    old_limit = sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(max(old_limit, 3 * MAX_DEPTH + 2000))   # deeply nested groups (XML writer, walk)
+        return _import_svg(filename, limit)
+    finally:
+        sys.setrecursionlimit(old_limit)
+
+
+def _import_svg(filename: str, limit: int):
     with open(filename, "rb") as f:
         raw = f.read()
     notes: list[str] = []
@@ -141,7 +234,12 @@ def import_svg(filename: str) -> tuple[list[Shape], list[str], Doc]:
         patched, info, rinfo = _scan_raw(raw)
     except ET.ParseError as e:
         raise ValueError(f"not a valid SVG: {e}")
+    if rinfo["points"] > limit:
+        raise TooBig(rinfo["points"], limit)
+    del raw
     svg = SVG.parse(io.BytesIO(patched), reify=True, ppi=96.0)
+    del patched
+    total = [0]
     shapes: list[Shape] = []
     doc = Doc()
     orders: dict[str, float] = {}
@@ -175,6 +273,9 @@ def import_svg(filename: str) -> tuple[list[Shape], list[str], Doc]:
                 polys_px = _flatten(p)
                 if not polys_px:
                     continue
+                total[0] += sum(len(pl) for pl in polys_px)
+                if total[0] > limit:                       # curves flatten into more points than estimated
+                    raise TooBig(total[0], limit)
                 polys = [[(x * PX_TO_MM, -y * PX_TO_MM) for x, y in pl] for pl in polys_px]
                 sh = Shape(name=nice(eid, el, meta.get("label")), polys=polys,
                            visible=not meta.get("hidden"), locked=bool(meta.get("locked")))

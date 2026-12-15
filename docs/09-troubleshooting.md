@@ -21,6 +21,17 @@
 | ALARM state | press **UNLOCK** (`$X`), then home. Alarm 1/2 are limits: check the job fits the bed |
 
 ## Jobs
+
+**"too detailed: about N points (Edge Burn's limit is 2,500,000)"** — the file would need GBs of memory. Simplify
+it (Inkscape: *Path ▸ Simplify*, or fewer nodes when tracing a bitmap) or split it into several files. For G-code
+files the limit counts lines. You can raise `max_points` in `app.json` if your PC has plenty of memory.
+
+**"Opening a file waits until the job has finished"** — on purpose: loading a big file can freeze the window, and a
+frozen window makes the watchdog stop the cut. Open it after the job, or stop the job first.
+
+**File cards say "preview after the job" / "too big to preview"** — previews pause while the laser may be on, and
+files over 500,000 points get no preview (they still open if under the size limit).
+
 | Problem | Try |
 |---|---|
 | Objects show cyan / orange and RUN stops | they are outside the bed: **Move onto bed**, or fix the profile's bed size |

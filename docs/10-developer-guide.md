@@ -72,7 +72,26 @@ end, fault, abort and disconnect.
   handle, or the socket descriptor).
 - `WatchdogProcess`: a `pythonw` child running `watchdog_proc.py`, fed JSON heartbeats over stdin with the link
   endpoint. On EOF during a job, or 4 s without a heartbeat, it opens its own connection and sends the kill sequence.
-  Logs to `watchdog.log`.
+  Logs to `watchdog.log`. If it dies, `Grbl._keep_watchdog_alive()` starts a new one within a second and resends
+  the job state.
+- `main._excepthook`: an unhandled error during a job sends the kill sequence first (PySide6 routes exceptions
+  from Qt slots here; the app keeps running, the job is left in *fault*).
+
+### Keeping the UI thread light
+Python threads share one interpreter lock, and **PySide6 holds it for the whole of every Qt C++ call**. A long
+draw call in *any* thread therefore freezes the UI thread, the streamer and the watchdog heartbeat; past 2 s the
+stall watchdog stops the job. Rules that follow from this:
+- No heavy work while `Grbl._laser_may_be_on()`: the main window refuses to open files (`_not_while_burning`),
+  defers `_recompile` (`_recompile_stale`), and the Files tab defers previews (`FileExplorer.busy`).
+- Previews run one at a time (`QThreadPool` of 1), are capped at `PREVIEW_MAX_POINTS`, and are decimated to the
+  card's pixels before drawing, so no single draw call is long.
+- The canvas batches big designs (`BULK_MIN` = 400 shapes): plain shapes are drawn by one `BulkLayer` item from
+  `QLineF` lists (Qt strokes one giant `QPainterPath` ~80× slower) with `DeviceCoordinateCache`; the individual
+  `ShapeItem`s get `ItemHasNoContents` but still do hit tests, selection and dragging. Selected, hovered,
+  out-of-bed and open-path shapes draw themselves on top. Order labels and travel lines of big designs are drawn
+  into a cached overlay pixmap (`_overlay_pixmap`); the job box uses bounding boxes cached per `_geo_gen`.
+- Imports refuse files over `MAX_POINTS` / `MAX_LINES` (`svg_import.TooBig`) before the expensive parse.
+- The planned next step is to move the streamer into its own process, so nothing the window does can delay it.
 
 ## Tests
 Everything runs headless (`QT_QPA_PLATFORM=offscreen` is set by the tests); no laser is needed.
@@ -91,11 +110,42 @@ Everything runs headless (`QT_QPA_PLATFORM=offscreen` is set by the tests); no l
 | `python sim/extras_test.py` | laser usage, $$ export / import, sounds, shortcuts: 21 checks |
 | `python sim/run_failures.py` | the streamer against a simulated GRBL through 17 failure scenarios → `SIMULATION.md` |
 | `python sim/e2e_wifi_test.py` | the whole app against a simulated WiFi laser that drops mid-job |
+| `python sim/order_equiv_test.py` | the fast auto order gives exactly the original order (`sim/reference/`): 546 checks |
+| `python sim/crash_matrix_test.py` | the real app crashed / killed / frozen / closed mid-cut in 23 ways → `CRASH_MATRIX.md` |
+| `python sim/stress_svg_test.py` | huge and hostile files in the Files tab, the editor and during a job → `STRESS_TEST.md` |
+| `python sim/benchmark.py` | speed of every stage, streaming line rates, canvas frame times → `BENCHMARK.md` |
+| **`python sim/system_test.py`** | **all of the above in one go** (add `--bench` for the benchmark, `--quick` for a short run) → `SYSTEM_TEST.md` |
+
+Run `python sim/system_test.py --bench` before every release. Each report compares itself with the previous run
+(`sim/*_results.json`), so a change in behaviour or speed stands out.
+
+### The crash matrix: running and extending it
+`sim/crash_matrix_test.py` starts the simulated laser (`laser_sim.py`, WiFi or USB), starts the real window in a
+child process (`sim/_stress_child.py job … --fault KIND`), runs the test plate, waits until the laser is really
+burning, and injects the fault (`sim/crash_faults.py`). The simulated controller's event log then says how long the
+laser kept burning, whether a hold / reset arrived, and the final spindle state; `watchdog.log` and `crash.log` in
+the child's home say which layer acted.
+
+- Run one or a few: `python sim/crash_matrix_test.py kill9 freeze` (ids containing those words). `--list` shows all.
+- **New kind of failure:** add it to `KINDS` and `inject()` in `crash_faults.py` (it runs on the app's UI thread).
+- **New case:** add a row to `SCENARIOS`: `fault`, `link` (`wifi`/`usb`), `dark` (seconds the laser may keep
+  burning, or `None` if the job must carry on), `m5` (controller must end with the laser off), `alive` (app must
+  survive / die / either), optionally `user="nobody"` to lock the USB port to the app the way Windows does, and
+  `gap` for a known limitation shown in the report.
+- A full run writes `CRASH_MATRIX.md` and `sim/crash_matrix_results.json`; a case that flips between runs is marked.
+
+### Stress files
+`python sim/make_huge_svgs.py DIR [--scale S]` writes the hostile files (200,000 paths, a 5-million-point polyline,
+3,000 nested groups, an 80 MB embedded bitmap, an XML entity bomb, a truncated file, a 4-million-line G-code file
+…). `--scale 0.05` makes a quick set.
 
 ### The simulator
-`sim/sim_grbl.py` is a GRBL 1.1 model: a 127-byte receive buffer, a planner with acceleration, status reports with
+`sim/sim_grbl.py` is a GRBL 1.1 model: a 127-byte receive buffer, a 15-block planner (each block at its feed rate;
+no acceleration), status reports with
 `Bf:`, `A:` and `WCO`, laser mode, alarms, check mode, jogging (G90 / G91 / G53), and a record of every burn segment
-and laser event. `sim/laser_sim.py tcp --port 8080` (or `serial`) runs it as a laser you can connect Edge Burn to.
+and laser event. It also records **starvation**: moments mid-job when the laser is enabled but the planner is
+empty because the host didn't send lines fast enough (`starves`). `laser_sim.py --events FILE --burns FILE` writes
+its event log and burn record for tests. `sim/laser_sim.py tcp --port 8080` (or `serial`) runs it as a laser you can connect Edge Burn to.
 `sim/tcp_sim_server.py PORT DROP_AFTER` can drop the link mid-job. `sim/net_zoo.py` fakes a network of boards for
 Discover.
 

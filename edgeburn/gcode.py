@@ -68,6 +68,24 @@ class Job:
         return JobProgram.build(self.lines, self.line_path, self.paths)
 
 
+MAX_BURN_BLOCK_S = 1.0     # longest burn move, in seconds at its feed: longer ones are split (see compile_job)
+
+
+def _split_long(pts, max_len):
+    """Split segments longer than max_len into equal pieces on the same line. GRBL runs collinear pieces at full
+    speed, so the cut is unchanged; but no single queued move can keep the laser burning for long if Edge Burn
+    stops talking to the controller (the machine-side failsafe relies on short queued moves)."""
+    out = [pts[0]]
+    for q in pts[1:]:
+        a = out[-1]
+        d = dist(a, q)
+        n = int(math.ceil(d / max_len)) if max_len > 0 else 1
+        for k in range(1, n):
+            out.append((a[0] + (q[0] - a[0]) * k / n, a[1] + (q[1] - a[1]) * k / n))
+        out.append(q)
+    return out
+
+
 def _fmt(v: float) -> str:
     s = f"{v:.3f}".rstrip("0").rstrip(".")
     return "0" if s in ("-0", "") else s
@@ -219,6 +237,7 @@ def compile_job(shapes: list[Shape], presets: dict[str, Preset], s_max: int = 10
                             pts.append(q)
                     if len(pts) < 2:
                         continue
+                    pts = _split_long(pts, max(p.speed, 1) / 60.0 * MAX_BURN_BLOCK_S)
                     pid = len(job.paths)
                     job.paths.append(PathInfo(start_line=len(L), x=pts[0][0], y=pts[0][1], air=air_on,
                                               shape=shape.name, s=s_val, f=_fmt(p.speed)))

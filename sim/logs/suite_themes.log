@@ -1,0 +1,32 @@
+PASS starts in Night
+PASS switch sits under RESET 100%
+PASS switching to Studio restyles the app
+PASS stream view follows
+PASS inline-styled widgets follow
+PASS choice is saved
+PASS restart comes back in Studio
+PASS back to Night is exactly the original look
+PASS hover shows the preview of both themes
+PASS …and hides it again
+PASS night: file card is drawn in the canvas's group colours
+PASS night: …on the theme's background
+PASS studio: file card is drawn in the canvas's group colours
+PASS studio: …on the theme's background
+PASS by style: the card follows the style colours
+PASS studio, colour by group: no red in the canvas
+PASS studio, colour by group: no red in the layers list
+PASS studio, colour by group: no red in the file cards
+PASS studio, colour by group: no red in the file browser
+PASS studio, colour by group: no red in the coordinate box
+PASS studio, colour by style: no red in the canvas
+PASS studio, colour by style: no red in the layers list
+PASS studio, colour by style: no red in the file cards
+PASS studio, colour by style: no red in the file browser
+PASS studio, colour by style: no red in the coordinate box
+PASS night still uses red for shapes and selection
+
+26 checks passed
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support raise()
+This plugin does not support raise()

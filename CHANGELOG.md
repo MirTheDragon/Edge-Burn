@@ -3,6 +3,29 @@
 All versions so far are tested against the simulated laser; none has yet been run on a real machine. The installer
 file is still named `EdgeBurnSetup-1.0.0.exe`.
 
+## v1.6.1 – 2026-12-15
+Found by the new system test, crash matrix and huge-file stress test:
+- **Watchdog false trips fixed.** A big file's preview card, or a design with thousands of shapes on the canvas,
+  could freeze the window for 2–16 s mid-cut. The stall watchdog then stopped a healthy job. While the laser may be
+  on, previews now wait, opening files waits and edits don't recompile. Big designs draw batched (below).
+- **Watchdog process restarted if it dies.** Before, a killed watchdog process left a later crash with only the
+  machine-side failsafe.
+- **Auto order up to ~500× faster, same order:** 10,000 shapes went from minutes to well under a second. The cut
+  order is identical to the old algorithm, checked in 546 runs (`sim/order_equiv_test.py`).
+- **Big designs draw batched:** from 400 shapes the canvas draws plain shapes as one cached layer, and order
+  numbers and travel lines as a cached overlay. Laser-head redraw with 50,000 shapes went from 2.9 s to 0.03 s,
+  and zooming from up to 10 s to 0.2 s.
+- **Size limit:** SVGs over 2.5 million points and G-code files over 2.5 million lines are refused with a clear
+  message instead of using 4+ GB of memory (`max_points` in `app.json`). Preview cards stop at 500,000.
+- **Files tab:** one preview at a time, decimated to the card before drawing, queued previews dropped when you
+  change folder, and the card says *too big to preview* or *preview after the job*.
+- **SVG import:** curves and arcs flatten up to 25× faster with identical points. Groups nested thousands deep no
+  longer crash the import.
+- **G-code import:** up to 22× faster on large files (the air-assist scan was quadratic).
+- New tests: `sim/system_test.py` (everything), `sim/crash_matrix_test.py` (23 ways to crash, kill, freeze or
+  close the app mid-cut), `sim/stress_svg_test.py`, `sim/benchmark.py`, `sim/order_equiv_test.py`. The laser
+  simulator now records controller starvation and every burned segment.
+
 ## v1.6.0 – 2026-12-15
 - **Handbook:** full documentation in [`docs/`](docs/README.md): getting started, a step-by-step first test on your
   laser, laser safety, designing and running jobs, tools, settings, G-code reference, troubleshooting, developer

@@ -1,0 +1,64 @@
+PASS LaserGRBL-style file: every burn becomes an object
+PASS …layered by power / feed
+PASS full-circle G2 becomes a closed ring within 0.005 mm
+PASS R-arcs bulge the right way (slot ends outside 40..60)
+PASS modal motion lines get an explicit G1
+PASS no arcs left in the program
+PASS time estimate is plausible
+PASS inch files are converted to mm
+PASS relative (G91) moves become absolute
+PASS moves with the laser at S0 are not burns
+PASS $ commands are dropped and coordinate changes flagged
+PASS power vs speed: one setting per square (4 powers × 3 speeds)
+PASS …labels burn at the low text power
+PASS …each engraved square is one fill object
+PASS cutting test: 3 speeds × passes 1+2+3 of a 10 mm square at S900 = 720 mm of cut
+PASS shake test: only the cross burns, the shake runs with the laser dark
+PASS …and it moves the chosen axis
+PASS opens in the app with its objects on the canvas
+PASS objects can be selected but not moved (the file runs as written)
+PASS the job is the file itself
+PASS file browser lists G-code files
+PASS cut preview plays the file
+PASS bed check: all on the bed
+PASS delete asks to convert first — declined keeps everything
+PASS export → re-open gives the same burns
+PASS connected to the simulated laser
+PASS run asks to arm the laser
+server: connection dropped
+PASS link drop mid-file: resumed and finished
+PASS plate complete (100.00% coverage, 0.00 mm stray)
+PASS resume asked to arm again
+PASS test pattern dialog makes a cutting test
+PASS …which opens as an unsaved G-code job
+PASS …and remembers its settings
+PASS convert: shapes become editable with one style per power/feed
+PASS …with power and speed taken from the file
+
+35 checks passed
+This plugin does not support propagateSizeHints()
+qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.2 LGPL version 2.1 or later
+[W][06135.806712] pw.conf      | [          conf.c: 1031 try_load_conf()] can't load config client.conf: No such file or directory
+[E][06135.806722] pw.conf      | [          conf.c: 1060 pw_conf_load_conf_for_context()] can't load config client.conf: No such file or directory
+PulseAudioService: pa_context_connect() failed
+QSoundEffect: playback of this format is not supported on the selected audio device
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support raise()
+QSoundEffect: playback of this format is not supported on the selected audio device
+QSoundEffect: playback of this format is not supported on the selected audio device
+QSoundEffect: playback of this format is not supported on the selected audio device

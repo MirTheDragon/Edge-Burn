@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import Qt, QRectF, QPointF, Signal, QVariantAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QRectF, QPointF, QLineF, Signal, QVariantAnimation, QEasingCurve, QTimer
 from PySide6.QtGui import (QPixmap, QPainter, QPen, QColor, QPainterPath, QBrush, QFont, QTransform,
                            QPainterPathStroker, QRadialGradient)
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsPathItem
@@ -63,10 +63,12 @@ class ShapeItem(QGraphicsPathItem):
 
     def hoverEnterEvent(self, e):
         self.hover = True
+        self.canvas._bulk_item_changed(self)
         self.update()
 
     def hoverLeaveEvent(self, e):
         self.hover = False
+        self.canvas._bulk_item_changed(self)
         self.update()
 
     def itemChange(self, change, value):
@@ -74,7 +76,33 @@ class ShapeItem(QGraphicsPathItem):
             self.shape_ref.x = self.pos().x()
             self.shape_ref.y = self.pos().y()
             self.canvas.shapeMoved.emit()
+            self.canvas._geo_gen += 1
+            if not self.isSelected():
+                self.canvas._bulk_soon()               # moved by code: the batched drawing must follow
+        elif change == QGraphicsItem.ItemSelectedHasChanged:
+            self.canvas._bulk_item_changed(self, selection=True)
         return super().itemChange(change, value)
+
+    def look(self):
+        """(colour, skip) exactly as paint() picks them."""
+        preset = self.canvas.presets.get(self.shape_ref.preset)
+        skip = preset is not None and preset.mode == "skip"
+        col = theme.style_color(preset.color) if preset else theme.TEXT
+        if not skip and self.shape_ref.id in self.canvas.color_of:
+            col = self.canvas.color_of[self.shape_ref.id]
+        return col, skip, bool(preset and preset.mode == "fill")
+
+    def plain(self) -> bool:
+        """Drawn by the canvas' batched layer (big designs) instead of by itself: nothing special about it."""
+        if self.isSelected() or self.hover or self.shape_ref.id in self.canvas.out_ids:
+            return False
+        if self.open_ends:
+            c = self.canvas
+            preset = c.presets.get(self.shape_ref.preset)
+            skip = preset is not None and preset.mode == "skip"
+            if not (skip or not c.show_issues or c.no_move):
+                return False                           # open-path warnings are drawn per item
+        return True
 
     def paint(self, painter: QPainter, option, widget=None):
         z = self.canvas.zoom()
@@ -126,6 +154,50 @@ class ShapeItem(QGraphicsPathItem):
                 painter.setBrush(Qt.NoBrush)
 
 
+class BulkLayer(QGraphicsItem):
+    """Big designs (BULK_MIN shapes or more): every plain shape is drawn as part of a few combined paths, one per
+    look (colour / skip / fill), cached as a picture. A redraw then costs the same however many shapes there are:
+    the laser head moving during a job, panning, the live preview. Selected, hovered, out-of-bed and open-path
+    shapes still draw themselves on top. Never takes clicks; the shapes underneath still do (hit tests)."""
+
+    def __init__(self, canvas):
+        super().__init__()
+        self.canvas = canvas
+        self.groups: list = []
+        self.rect = QRectF()
+        self.setZValue(-1)
+        self.setCacheMode(QGraphicsItem.DeviceCoordinateCache)
+        self.setAcceptedMouseButtons(Qt.NoButton)
+        self.setAcceptHoverEvents(False)
+
+    def boundingRect(self):
+        return self.rect
+
+    def shape(self):
+        return QPainterPath()                          # never hit
+
+    def paint(self, painter: QPainter, option, widget=None):
+        # one drawLines() per look: Qt strokes a single giant QPainterPath ~80x slower than a list of segments
+        z = max(self.canvas.zoom(), 1e-6)
+        for col, skip, fills, lines in self.groups:
+            c = QColor(col)
+            if fills:
+                f = QColor(c)
+                f.setAlpha(45)
+                brush = QBrush(f, Qt.Dense5Pattern)
+                for fp in fills:
+                    painter.fillPath(fp, brush)
+            pen = QPen(c, 1.3 / z)
+            if skip:
+                pen.setStyle(Qt.DotLine)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawLines(lines)
+
+
+BULK_MIN = 400          # below this every shape draws itself, as it always did
+
+
 class Canvas(QGraphicsView):
     shapeMoved = Signal()
     selectionChangedSig = Signal(list)       # list of shape ids
@@ -151,7 +223,7 @@ class Canvas(QGraphicsView):
         self.bed_w, self.bed_h = 400.0, 400.0
         self.presets: dict[str, Preset] = {}
         self.no_move = False
-        self.color_of: dict[str, str] = {}     # shape id → colour when colouring by layer / group
+        self._color_of: dict[str, str] = {}    # shape id → colour when colouring by layer / group
         self.items_by_id: dict[str, ShapeItem] = {}
         self.out_ids: dict[str, float] = {}    # shape id -> mm outside the bed
         self.sim_legend: list[tuple[str, str]] = []   # (style, colour) shown during the preview
@@ -175,6 +247,13 @@ class Canvas(QGraphicsView):
         from PySide6.QtGui import QPixmap
         self.watermark = QPixmap(_os.path.join(_os.path.dirname(__file__), "assets", "logo_full.png"))
         self._wm_cache = {}
+        self.bulk: BulkLayer | None = None
+        self._geo_gen = 0                       # bumps when shapes / visibility / positions change
+        self._fg_cache = {}                     # per-frame overlay work, cached per geometry generation
+        self._bulk_timer = QTimer(self)
+        self._bulk_timer.setSingleShot(True)
+        self._bulk_timer.setInterval(0)
+        self._bulk_timer.timeout.connect(self._bulk_rebuild)
         self.scene_.selectionChanged.connect(self._sel_changed)
         self.scale(1, -1)               # machine Y up
         self._update_scene_rect()
@@ -198,6 +277,73 @@ class Canvas(QGraphicsView):
             self._wm_cache = {key: pm}
         return self._wm_cache[key]
 
+    @property
+    def color_of(self) -> dict[str, str]:
+        return self._color_of
+
+    @color_of.setter
+    def color_of(self, v):
+        self._color_of = v
+        self._bulk_soon()
+
+    # ------------------------------------------------------------------ batched drawing (big designs)
+    def _bulk_active(self) -> bool:
+        return len(self.items_by_id) >= BULK_MIN
+
+    def _bulk_soon(self):
+        self._geo_gen += 1
+        if self.bulk is not None or self._bulk_active():
+            self._bulk_timer.start()
+
+    def _bulk_item_changed(self, it, selection=False):
+        """Hover / selection changed on one item. Hover: it draws itself on top of the batch while hovered.
+        Selection: it draws itself at once, and the batch is rebuilt next turn (selected shapes leave it)."""
+        if self.bulk is None:
+            return
+        it.setFlag(QGraphicsItem.ItemHasNoContents, it.isVisible() and it.plain() and not selection)
+        if selection:
+            self._bulk_timer.start()
+
+    def _bulk_rebuild(self):
+        self._bulk_timer.stop()
+        self._geo_gen += 1
+        if not self._bulk_active():
+            if self.bulk is not None:
+                for it in self.items_by_id.values():
+                    it.setFlag(QGraphicsItem.ItemHasNoContents, False)
+                if self.bulk.scene() is self.scene_:
+                    self.scene_.removeItem(self.bulk)
+                self.bulk = None
+            return
+        if self.bulk is None or self.bulk.scene() is not self.scene_:
+            self.bulk = BulkLayer(self)
+            self.scene_.addItem(self.bulk)
+        groups: dict[tuple, list] = {}
+        rect = QRectF()
+        for it in self.items_by_id.values():
+            plain = it.isVisible() and it.plain()
+            it.setFlag(QGraphicsItem.ItemHasNoContents, plain)
+            if not plain:
+                continue
+            col, skip, fill = it.look()
+            g = groups.get((col, skip))
+            if g is None:
+                g = groups[(col, skip)] = [[], []]
+            pos = it.pos()
+            ox, oy = pos.x(), pos.y()
+            if fill and not it.closed_path.isEmpty():
+                g[0].append(it.closed_path.translated(pos))
+            lines = g[1]
+            for pl in it.shape_ref.polys:
+                for (x0, y0), (x1, y1) in zip(pl, pl[1:]):
+                    lines.append(QLineF(x0 + ox, y0 + oy, x1 + ox, y1 + oy))
+            rect = rect.united(it.sceneBoundingRect())
+        self.bulk.prepareGeometryChange()
+        self.bulk.groups = [(k[0], k[1], v[0], v[1]) for k, v in groups.items()]
+        self.bulk.rect = rect.adjusted(-5, -5, 5, 5)
+        self.bulk.setOpacity(0.28 if self.sim else 1.0)
+        self.bulk.update()
+
     # ------------------------------------------------------------------ api
     def zoom(self) -> float:
         return abs(self.transform().m11())
@@ -213,11 +359,13 @@ class Canvas(QGraphicsView):
         self.scene_.setSceneRect(-m, -m, 3 * m, 3 * m)
 
     def set_shapes(self, shapes: list[Shape], presets: dict[str, Preset]):
+        self._geo_gen += 1
         self.presets = presets
         self.order = shapes
         self.scene_.blockSignals(True)
         selected = {i for i, it in self.items_by_id.items() if it.isSelected()}
         self.scene_.clear()
+        self.bulk = None                               # scene.clear() deleted it
         self.items_by_id = {}
         for s in shapes:
             it = ShapeItem(s, self)
@@ -227,6 +375,7 @@ class Canvas(QGraphicsView):
                 it.setSelected(True)
         self.apply_doc()
         self.scene_.blockSignals(False)
+        self._bulk_rebuild()
         self.viewport().update()
 
     def visible_shape(self, s) -> bool:
@@ -234,6 +383,7 @@ class Canvas(QGraphicsView):
 
     def apply_doc(self):
         """Visibility / lock from layers onto the canvas items."""
+        self._geo_gen += 1
         for sid, it in self.items_by_id.items():
             s = it.shape_ref
             vis = self.visible_shape(s)
@@ -248,11 +398,15 @@ class Canvas(QGraphicsView):
                 it.setSelected(False)
             it.setFlags(flags)
             it.setOpacity(0.28 if self.sim else 1.0)
+        if self.bulk is not None:
+            self._bulk_rebuild()
         self.viewport().update()
 
     def refresh(self):
+        self._geo_gen += 1
         for it in self.items_by_id.values():
             it.update()
+        self._bulk_rebuild() if (self.bulk is not None or self._bulk_active()) else None
         self.viewport().update()
 
     def select_ids(self, ids):
@@ -260,6 +414,8 @@ class Canvas(QGraphicsView):
         for i, it in self.items_by_id.items():
             it.setSelected(i in ids)
         self.scene_.blockSignals(False)
+        if self.bulk is not None:
+            self._bulk_rebuild()
         self.viewport().update()
 
     def selected_ids(self) -> list[str]:
@@ -277,6 +433,8 @@ class Canvas(QGraphicsView):
         self.resetCachedContent()
         for it in self.items_by_id.values():
             it.update()
+        if self.bulk is not None:
+            self._bulk_rebuild()
         self.viewport().update()
 
     def set_out_of_bed(self, out: dict):
@@ -322,12 +480,16 @@ class Canvas(QGraphicsView):
                     "colors": list(colors or [])}
         for it in self.items_by_id.values():
             it.setOpacity(0.28)
+        if self.bulk is not None:
+            self.bulk.setOpacity(0.28)
         self.sim_set_time(0.0)
 
     def sim_stop(self):
         self.sim = None
         for it in self.items_by_id.values():
             it.setOpacity(1.0)
+        if self.bulk is not None:
+            self.bulk.setOpacity(1.0)
         self.viewport().update()
 
     def sim_set_time(self, t):
@@ -562,11 +724,96 @@ class Canvas(QGraphicsView):
         painter.drawLine(QPointF(0, rect.top()), QPointF(0, rect.bottom()))
         painter.drawLine(QPointF(rect.left(), 0), QPointF(rect.right(), 0))
 
+    def _fg_boxes(self):
+        """(burned bounding boxes, order-label anchors) — recomputed only when the geometry changed, not per frame."""
+        key = (self._geo_gen, id(self.order), len(self.order), id(self.presets))
+        c = self._fg_cache.get("boxes")
+        if c and c[0] == key:
+            return c[1], c[2]
+        allb, labels = [], []
+        for s in self.order:
+            pre = self.presets.get(s.preset)
+            skip = bool(pre and pre.mode == "skip")
+            if not self.visible_shape(s):
+                continue
+            b = s.bbox()
+            if b and not skip:
+                allb.append(b)
+            if b and s.polys and s.polys[0] and not skip:
+                labels.append((s.id, b[0], b[3]))
+        self._fg_cache["boxes"] = (key, allb, labels)
+        return allb, labels
+
+    def _big(self) -> bool:
+        return len(self.order) >= BULK_MIN
+
+    def _overlay_pixmap(self, vw, vh):
+        """Big designs: travel lines and order numbers drawn once into a picture, reused until the view or the
+        design changes, so a moving laser head doesn't redraw thousands of lines and labels every frame."""
+        t = self.transform()
+        dpr = self.viewport().devicePixelRatioF()
+        key = (self._geo_gen, id(self.preview_paths), self.show_order, self.show_travel, self.no_move,
+               (t.m11(), t.m22(), t.dx(), t.dy()), self.horizontalScrollBar().value(),
+               self.verticalScrollBar().value(), vw, vh, dpr, theme.NAME, id(self.color_of),
+               tuple(self.mapToScene(0, 0).toTuple()))
+        c = self._fg_cache.get("overlay")
+        if c and c[0] == key:
+            return c[1]
+        pm = QPixmap(int(vw * dpr), int(vh * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        if self.preview_paths and self.show_travel and not self.sim:
+            p.setTransform(self.viewportTransform())
+            path = QPainterPath()
+            for kind, pl in self.preview_paths:
+                if kind == "travel":
+                    path.moveTo(*pl[0])
+                    path.lineTo(*pl[1])
+            p.setPen(QPen(QColor(theme.TRAVEL), 0, Qt.DotLine))
+            p.drawPath(path)
+            p.resetTransform()
+        if self.show_order and not self.no_move and not self.sim:
+            self._draw_labels(p, vw, vh, active=-2)
+        p.end()
+        self._fg_cache["overlay"] = (key, pm)
+        return pm
+
+    def _draw_labels(self, painter, vw, vh, active=-2, only=None):
+        """Order numbers in screen space. Big designs: only those on screen, none if too many to read."""
+        f = QFont("Consolas")
+        f.setPointSizeF(8.5)
+        painter.setFont(f)
+        _, labels = self._fg_boxes()
+        big = self._big()
+        pts = []
+        for n, (sid, x, y) in enumerate(labels):
+            if only is not None and n != only:
+                continue
+            sp = self.mapFromScene(QPointF(x, y))
+            if big and not (-30 <= sp.x() <= vw + 30 and -20 <= sp.y() <= vh + 30):
+                continue
+            pts.append((n, sid, sp))
+            if big and only is None and len(pts) > 800:
+                return                                   # thousands of labels on screen: unreadable, skip
+        for n, sid, sp in pts:
+            box = QRectF(sp.x() - 2, sp.y() - 16, 22 if n + 1 < 10 else 28, 14)
+            hot = n == active
+            painter.setPen(Qt.NoPen)
+            own = self.color_of.get(sid)
+            painter.setBrush(QColor(theme.SEL) if hot else QColor(own).darker(240) if own else QColor(theme.SEL_DARK))
+            if own and not hot:
+                painter.setPen(QPen(QColor(own).darker(130), 1))
+            painter.drawRoundedRect(box, 3, 3)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QColor(theme.WHITE))
+            painter.drawText(box, Qt.AlignCenter, str(n + 1))
+
     def drawForeground(self, painter: QPainter, rect: QRectF):
         z = self.zoom()
+        big = self._big()
         # job bounding box (dashed, like LaserGRBL)
-        allb = [s.bbox() for s in self.order if s.bbox() and self.visible_shape(s) and
-                not (self.presets.get(s.preset) and self.presets[s.preset].mode == "skip")]
+        allb, _ = self._fg_boxes()
         if allb:
             x0 = min(b[0] for b in allb); y0 = min(b[1] for b in allb)
             x1 = max(b[2] for b in allb); y1 = max(b[3] for b in allb)
@@ -584,8 +831,8 @@ class Canvas(QGraphicsView):
 
         if self.sim:
             self._draw_sim(painter)
-        # travel lines between shapes (order preview)
-        elif self.preview_paths:
+        # travel lines between shapes (order preview); big designs: in the cached overlay below
+        elif self.preview_paths and not big:
             for kind, pl in self.preview_paths:
                 if kind == "travel" and self.show_travel:
                     painter.setPen(QPen(QColor(theme.TRAVEL), 0, Qt.DotLine))
@@ -618,27 +865,12 @@ class Canvas(QGraphicsView):
         f = QFont("Consolas")
         f.setPointSizeF(8.5)
         painter.setFont(f)
-        if self.show_order and not self.no_move:      # G-code files: the order is the file's own
-            n = 0
-            active = self.sim["si"] if self.sim else -2
-            for s in self.order:
-                pre = self.presets.get(s.preset)
-                if not s.polys or not s.polys[0] or (pre and pre.mode == "skip") or not self.visible_shape(s):
-                    continue
-                b = s.bbox()
-                sp = self.mapFromScene(QPointF(b[0], b[3]))
-                box = QRectF(sp.x() - 2, sp.y() - 16, 22 if n + 1 < 10 else 28, 14)
-                hot = n == active
-                painter.setPen(Qt.NoPen)
-                own = self.color_of.get(s.id)
-                painter.setBrush(QColor(theme.SEL) if hot else QColor(own).darker(240) if own else QColor(theme.SEL_DARK))
-                if own and not hot:
-                    painter.setPen(QPen(QColor(own).darker(130), 1))
-                painter.drawRoundedRect(box, 3, 3)
-                painter.setBrush(Qt.NoBrush)
-                painter.setPen(QColor(theme.WHITE))
-                painter.drawText(box, Qt.AlignCenter, str(n + 1))
-                n += 1
+        if big:
+            painter.drawPixmap(0, 0, self._overlay_pixmap(vw, vh))
+            if self.sim and self.show_order and not self.no_move:
+                self._draw_labels(painter, vw, vh, active=self.sim["si"], only=self.sim["si"])
+        elif self.show_order and not self.no_move:      # G-code files: the order is the file's own
+            self._draw_labels(painter, vw, vh, active=self.sim["si"] if self.sim else -2)
         if not self.order and not self.watermark.isNull():
             side = int(min(vw, vh) * 0.32)
             pm = self._watermark(side)

@@ -10,6 +10,8 @@
 stream, the bed check, the laser-on prompt, the watchdogs, and resume after a dropout.
 
 ### What happens on loading
+G-code files of more than **2.5 million lines** are refused with a message (each line costs about 1 KB of memory once loaded; `max_points` in `app.json`).
+
 The file is put into one consistent form, so all of the above works on it:
 
 | In the file | Becomes |

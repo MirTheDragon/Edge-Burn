@@ -76,8 +76,9 @@ class Grbl(QObject):
         self.st.on_event = self._on_event
         self.st.on_settings = self._on_settings
         self.tick = QTimer(self, interval=20)
-        self.tick.timeout.connect(self.st.tick)
+        self.tick.timeout.connect(self._tick)
         self.tick.start()
+        self._gate_t = time.monotonic()              # last time the UI thread reached the streamer
         self.jtimer = QTimer(self, interval=1000)
         self.jtimer.timeout.connect(self._write_journal)
         self.jtimer.start()
@@ -146,7 +147,7 @@ class Grbl(QObject):
         ep = self.endpoint
         t = make_transport(ep)
         self.transport = t
-        t.data.connect(self.st.feed)
+        t.data.connect(self._feed)
         t.opened.connect(lambda: self._opened(t, reconnect))
         t.closed.connect(lambda r: self._closed(t, r))
         if not t.open():
@@ -211,6 +212,8 @@ class Grbl(QObject):
             self._open(reconnect=True)
 
     def disconnect(self, user=True):
+        if user:
+            self._stop_before_close("disconnecting")
         self.user_disconnect = True
         self.retry.stop()
         self.reconnecting = False
@@ -293,11 +296,53 @@ class Grbl(QObject):
         if self.wdp.job != on or (on and self.wdp.ep != self.endpoint):
             self.wdp.set_job(on, self.endpoint if on else None)
 
+    # ------------------------------------------------------------------ waking up from a freeze
+    def _feed(self, data: bytes):
+        self._wake_check()
+        self.st.feed(data)
+
+    def _tick(self):
+        self._wake_check()
+        self.st.tick()
+
+    def _wake_check(self):
+        """Every way into the streamer passes here first. If the UI thread was away longer than the stall limit
+        during a job (the app was suspended, or stuck in native code), the controller ran unsupervised: stop the
+        job (feed hold, reset, M5, straight to the link) before streaming on. Without this, the queued 'ok's that
+        arrive on waking would make the streamer send more burn moves before the stall watchdog's stop lands."""
+        now = time.monotonic()
+        gap = now - getattr(self, "_gate_t", now)
+        self._gate_t = now
+        if gap <= StallWatchdog.STALL_S or not self._laser_may_be_on():
+            return
+        why = f"Edge Burn was frozen for {gap:.1f} s during the job"
+        tripped = self.stall.tripped
+        already = bool(tripped and time.time() - tripped.get("t", 0) < gap + 2)   # the thread already stopped it
+        self.stall.unwatch()
+        if not already and self.transport is not None:
+            try:
+                h = self.transport.raw_handle()
+            except Exception:
+                h = None
+            if h:
+                kill_sequence(lambda b: raw_write(h, b))
+            else:
+                self.st.realtime(RT_RESET)
+        self.st._fault("app_frozen", why, hold=False)
+        if tripped:
+            self._trip_reported = tripped                # one report, not two
+        self.disarm("watchdog")
+        self.log.emit(f"WATCHDOG: {why} — the job was stopped (feed hold, reset, laser off) before streaming on",
+                      "err")
+        self.event.emit("watchdog", {"why": why, "sent": True, "t": time.time()})
+        self._gate_t = time.monotonic()
+
     def _beat(self):
         """UI-thread heartbeat for the watchdogs (if this stops, they act)."""
         self.stall.beat()
         self._beats += 1
         if self._beats % 2 == 0:
+            self._keep_watchdog_alive()
             self.wdp.beat()
         self._update_watch()
         t = self.stall.tripped
@@ -315,14 +360,49 @@ class Grbl(QObject):
             self.log.emit("laser was on with no job running — switched off (M5)", "err")
             self.event.emit("laser_forced_off", acc)
 
+    def _keep_watchdog_alive(self):
+        """The watchdog process died (killed, crashed, antivirus…): start a new one at once and tell it the
+        current job, so a crash a moment later is still caught."""
+        if not self.cfg.get("watchdog_process", True) or self.wdp.p is None or self.wdp.alive():
+            return
+        now = time.monotonic()
+        if now - getattr(self, "_wdp_restart_t", -99.0) < 2.0:
+            return
+        self._wdp_restart_t = now
+        self._wdp_restarts = getattr(self, "_wdp_restarts", 0) + 1
+        ok = self.wdp.start()
+        if ok and self.wdp.job:
+            self.wdp.set_job(True, self.wdp.ep)
+        self.log.emit(f"laser watchdog process had stopped — {'restarted' if ok else 'could NOT be restarted'}",
+                      "err" if not ok or self._laser_may_be_on() else "info")
+
+    def _stop_before_close(self, why: str):
+        """The connection is about to close. If anything could still burn (a job, a stop still in progress, a
+        controller holding with moves queued), stop it for good first: feed hold, reset, M5, written straight to
+        the link (a queued command would never go out). Otherwise still send M5 the same way."""
+        if self.transport is None:
+            return
+        st = self.st
+        state = st.status.get("state", "")
+        risky = (self._laser_may_be_on() or st.flush_stage in ("holding", "flushing")
+                 or bool(getattr(st, "expect_reset", False)) or state.startswith(("Run", "Hold", "Jog")))
+        try:
+            h = self.transport.raw_handle()
+        except Exception:
+            h = None
+        if risky and h:
+            self.log.emit(f"{why}: feed hold, reset and laser off", "err")
+            kill_sequence(lambda b: raw_write(h, b))
+        elif risky and st.link_up:
+            st.realtime(RT_RESET)
+        elif st.link_up and h:
+            raw_write(h, b"M5\n")
+        elif st.link_up:
+            st.send("M5")
+
     def shutdown(self):
         """App exit / Windows shutdown: make sure the laser is off, then stand the watchdog process down."""
-        if self._laser_may_be_on() and self.transport is not None:
-            h = self.transport.raw_handle()
-            self.log.emit("closing during a job: feed hold, reset and laser off", "err")
-            kill_sequence(lambda b: raw_write(h, b)) if h else self.st.realtime(RT_RESET)
-        elif self.transport is not None and self.st.link_up:
-            self.st.send("M5")
+        self._stop_before_close("closing during a job" if self._laser_may_be_on() else "closing")
         self.stall.unwatch()
         self.wdp.stop()
 

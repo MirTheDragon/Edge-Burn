@@ -1,0 +1,48 @@
+PASS group two objects
+PASS new group sits in the objects' layer
+PASS grouped objects stay selected
+PASS ungroup from one member
+PASS existing group nests inside the new group
+PASS ungroup removes only the nearest group
+PASS ungroup the outer group
+PASS layers are never ungrouped
+PASS restyle selection
+PASS select all of a style
+PASS move to a new layer
+PASS move to an existing layer
+PASS hide removes it from the job
+PASS show again from the Layers list
+PASS lock
+PASS unlock from the Layers list
+PASS cut last
+PASS cut first
+PASS canvas menu has Style
+PASS canvas menu has Group
+PASS canvas menu has Ungroup
+PASS canvas menu has Move to layer
+PASS canvas menu has Join into one shape
+PASS canvas menu has Cut order
+PASS canvas menu has Hide
+PASS canvas menu has Lock
+PASS canvas menu has Delete
+PASS menu style submenu lists every preset
+PASS Ungroup greyed out outside groups
+PASS Layers-list menu acts on the whole layer
+PASS empty-canvas menu
+PASS Layers list matches the document
+PASS every layer / group gets a colour
+PASS …and neighbours differ
+PASS canvas shapes take their group's colour
+PASS layers tree shows group names in their colour
+PASS …and a colour chip on every row
+PASS preview follows the group colours
+PASS preview legend lists the groups
+PASS theme switch recolours the groups
+PASS by style: preview draws each style in its own colour
+PASS by style: legend lists the styles with their colours
+
+42 checks passed
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
