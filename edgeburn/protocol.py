@@ -33,6 +33,8 @@ from collections import deque
 from dataclasses import dataclass, asdict
 from typing import Callable
 
+from .laser_safety import line_fires
+
 STATUS_RE = re.compile(r"^<([^|>]+)\|(.*)>$")
 SETTING_RE = re.compile(r"^\$(\d+)=([-\d.]+)")
 MOTION_RE = re.compile(r"^G[01]\b.*[XY]", re.I)
@@ -197,6 +199,9 @@ class Streamer:
         self.link_timeout = link_timeout
         self.safe_mode = safe_mode
         self.failsafe = failsafe                 # False = naive LaserGRBL-like behaviour (used in simulation)
+        # Last line of defence: asked before every job line that can fire the laser. If it says no (the arming
+        # lapsed: the laser was off for a while), the job pauses as an interruption instead of firing.
+        self.may_fire: Callable[[], bool] | None = None
         # never let the controller get more than this many seconds of motion ahead of the burn point: bounds how
         # much runs unsupervised after a link loss, and how much is re-traced after a position-lost recovery
         self.lookahead_s = lookahead_s
@@ -246,6 +251,8 @@ class Streamer:
         """End of a cooling break: re-enable the laser mode the program was using and carry on."""
         if self.cool_state not in ("cooling", "waiting") or self.job_state != "running":
             return False
+        if self.may_fire is not None and not self.may_fire():
+            return False                         # the caller asks the operator first
         self.cool_state = None
         self._cool_mark = self.job.cum_t[self.next_idx]
         self.queue.append((self._spindle_cmd, None))
@@ -477,6 +484,10 @@ class Streamer:
                         self.on_event("cooling", {"phase": "draining"})
                         break
                     ln = self.job.lines[self.next_idx]
+                    if self.may_fire is not None and line_fires(ln, True) and not self.may_fire():
+                        self._fault("not_armed", "the laser isn't armed any more (it was off for a while) — "
+                                    "confirm with the goggles prompt to continue")
+                        break
                     sp = re.search(r"\bM0?([34])\b", ln)
                     if sp:
                         self._spindle_cmd = f"M{sp.group(1)}"

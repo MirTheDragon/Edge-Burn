@@ -25,7 +25,9 @@ KINDS = {
     "os_shutdown": "Windows shuts down / logs off: the session-end hook runs, then the OS ends the process",
     "close_yes": "window closed, operator answers 'Stop it and exit' = Yes",
     "close_no": "window closed, operator answers No (job must carry on)",
-    "watchdog_killed": "watchdog process killed, then the app is killed 3 s later",
+    "watchdog_killed": "watchdog A killed, then the app is killed 3 s later",
+    "watchdogs_killed": "both watchdogs killed, then the app is killed 3 s later",
+    "frozen_watchdog_killed": "watchdog A killed and the whole app frozen at the same moment",
 }
 
 
@@ -73,17 +75,20 @@ def inject(kind: str, w, app):
             app.exec()
             print('{"phase": "exited"}', flush=True)
             os._exit(0)
-    elif kind == "watchdog_killed":
-        p = w.grbl.wdp.p
-        if p is not None:
-            os.kill(p.pid, signal.SIGKILL)
-        print('{"phase": "watchdog_proc_killed", "pid": %d}' % (p.pid if p else -1), flush=True)
+    elif kind in ("watchdog_killed", "watchdogs_killed", "frozen_watchdog_killed"):
+        import json
+        before = w.grbl.wdp.pids()
+        for role in (("A", "B") if kind == "watchdogs_killed" else ("A",)):
+            if before.get(role):
+                os.kill(before[role], signal.SIGKILL)
+        print(json.dumps({"phase": "watchdog_proc_killed", "pids": before}), flush=True)
+        if kind == "frozen_watchdog_killed":
+            os.kill(os.getpid(), signal.SIGSTOP)            # the parent kills us at the end of the window
+            return
 
         def then_crash():
-            alive = w.grbl.wdp.alive()
-            pid = w.grbl.wdp.p.pid if w.grbl.wdp.p else -1
-            print('{"phase": "before_app_kill", "watchdog_alive": %s, "watchdog_pid": %d}'
-                  % ("true" if alive else "false", pid), flush=True)
+            print(json.dumps({"phase": "before_app_kill", "watchdog_alive": w.grbl.wdp.alive(),
+                              "watchdog_pids": w.grbl.wdp.pids(), "killed_pids": before}), flush=True)
             os.kill(os.getpid(), signal.SIGKILL)
         _later(app, then_crash, 3000)
     else:

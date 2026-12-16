@@ -78,10 +78,9 @@ w2.explorer.set_folder(os.path.dirname(demo))
 def card_colours(path):
     end = time.time() + 20
     while time.time() < end:
-        c = w2.explorer.cache.get(path)
-        if c and c[1] == w2.explorer.scheme_key:
-            return c[2]
-        w2.explorer.thumb(path)
+        c = w2.explorer.card(path)
+        if c is not None and not isinstance(c, dict):
+            return c
         settle(0.1)
     return None
 

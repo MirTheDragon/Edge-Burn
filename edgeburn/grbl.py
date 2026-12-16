@@ -70,6 +70,7 @@ class Grbl(QObject):
         self.sleep = _SleepBlock()
         self.st = Streamer(self._write, self._clock, rx_size=int(cfg.get("rx_buffer", 127)),
                            safe_mode=bool(cfg.get("safe_mode", False)))
+        self.st.may_fire = lambda: self.armed       # the streamer's last line of defence
         self.st.on_log = lambda t, k: self.log.emit(t, k)
         self.st.on_status = lambda s: self.status.emit(s)
         self.st.on_progress = lambda a, t: self.progress.emit(a, t)
@@ -92,6 +93,7 @@ class Grbl(QObject):
         self.homing = False
         # ---- laser safety: arming gate + watchdogs (see laser_safety.py)
         self.armed = False
+        self._dark_since: float | None = None    # since when the laser couldn't burn (arming lapses after this)
         self.request_arm = None                  # UI hook: callable(kind, detail) -> bool (the goggles dialog)
         self.held = False
         self._manual_laser = False               # laser switched on by a console command
@@ -101,6 +103,7 @@ class Grbl(QObject):
         self.wdp = WatchdogProcess()
         if cfg.get("watchdog_process", True):
             self.wdp.start()
+            self.stall.also = self._ensure_watchdogs_thread     # restarts them even with the UI frozen
         self._beats = 0
         self.beat_timer = QTimer(self, interval=100)
         self.beat_timer.timeout.connect(self._beat)
@@ -246,6 +249,11 @@ class Grbl(QObject):
         if b == RT_HOLD and self.st.job_state == "running":
             self.held = True
             self.disarm("job held")
+        elif b == RT_RESUME and self.st.job_state == "running" and not self.armed and not self.held \
+                and self.st.cool_state != "waiting":
+            # e.g. the machine itself held (door, hold button) and the arming lapsed: confirm before it fires
+            if not self._ensure_armed("continue", "Continue the job — the laser was stopped for a while"):
+                return False
         elif b == RT_RESUME and self.st.cool_state == "waiting":
             if not self._ensure_armed("continue", "Continue the job after the cooling break"):
                 return False
@@ -269,6 +277,39 @@ class Grbl(QObject):
             return True
         self.log.emit(f"laser not armed — {kind} cancelled", "err")
         return False
+
+    def rearm_after_s(self) -> float:
+        """How long the laser may be unable to burn before continuing needs the goggles prompt again (≤ 5 s)."""
+        try:
+            return max(0.0, min(5.0, float(self.cfg.get("rearm_after_s", 5.0))))
+        except (TypeError, ValueError):
+            return 5.0
+
+    def _arm_expiry(self):
+        """Runs on every UI beat. The laser is treated as deadly: once it has been unable to burn for longer than
+        rearm_after_s (held, cooling break, stalled, machine stopped), the arming lapses, so nothing brings it back
+        without the prompt. A job that is held that long is also stopped for good (the controller's queue is
+        flushed), so not even the machine's own resume button can restart it."""
+        state = self.st.status.get("state", "")
+        job = self.st.job_state == "running"
+        able = state.startswith(("Run", "Jog")) and (self._manual_laser or (job and not self.held
+                                                                              and not self.st.cool_state))
+        now = time.monotonic()
+        if able or not (self.armed or job):
+            self._dark_since = None
+            return
+        if self._dark_since is None:
+            self._dark_since = now
+            return
+        dark = now - self._dark_since
+        if dark < self.rearm_after_s():
+            return
+        self._dark_since = None
+        if job and (self.held or state.startswith(("Hold", "Door"))):
+            self.st._fault("paused", f"the job was held for {dark:.0f} s — stopped for good; resume asks again")
+            self.held = False
+        if self.armed:
+            self.disarm(f"the laser was off for {dark:.0f} s — it needs the goggles prompt before it comes back on")
 
     def disarm(self, why: str = ""):
         if self.armed:
@@ -343,6 +384,7 @@ class Grbl(QObject):
     def _beat(self):
         """UI-thread heartbeat for the watchdogs (if this stops, they act)."""
         self.stall.beat()
+        self._arm_expiry()
         self._beats += 1
         if self._beats % 2 == 0:
             self._keep_watchdog_alive()
@@ -364,20 +406,22 @@ class Grbl(QObject):
             self.event.emit("laser_forced_off", acc)
 
     def _keep_watchdog_alive(self):
-        """The watchdog process died (killed, crashed, antivirus…): start a new one at once and tell it the
-        current job, so a crash a moment later is still caught."""
-        if not self.cfg.get("watchdog_process", True) or self.wdp.p is None or self.wdp.alive():
+        """A watchdog process died (killed, crashed, antivirus…): start a new one at once. It reads the current
+        job from the shared heartbeat, so a crash a moment later is still caught. (Its partner restarts it too.)"""
+        if not self.cfg.get("watchdog_process", True) or not self.wdp.started:
             return
-        now = time.monotonic()
-        if now - getattr(self, "_wdp_restart_t", -99.0) < 2.0:
-            return
-        self._wdp_restart_t = now
-        self._wdp_restarts = getattr(self, "_wdp_restarts", 0) + 1
-        ok = self.wdp.start()
-        if ok and self.wdp.job:
-            self.wdp.set_job(True, self.wdp.ep)
-        self.log.emit(f"laser watchdog process had stopped — {'restarted' if ok else 'could NOT be restarted'}",
-                      "err" if not ok or self._laser_may_be_on() else "info")
+        started = self.wdp.ensure() + getattr(self, "_wdp_thread_started", [])
+        self._wdp_thread_started = []
+        if started:
+            self._wdp_restarts = getattr(self, "_wdp_restarts", 0) + len(started)
+            self.log.emit(f"laser watchdog {', '.join(started)} had stopped — restarted",
+                          "err" if self._laser_may_be_on() else "info")
+
+    def _ensure_watchdogs_thread(self):
+        """From the stall-watchdog thread (no Qt calls here): restart missing watchdogs, report on the next beat."""
+        started = self.wdp.ensure()
+        if started:
+            self._wdp_thread_started = getattr(self, "_wdp_thread_started", []) + started
 
     def _stop_before_close(self, why: str):
         """The connection is about to close. If anything could still burn (a job, a stop still in progress, a
@@ -520,8 +564,8 @@ class Grbl(QObject):
                 if self.cfg.get("cool_ask", True):
                     self.disarm("cooling break")
             elif ph == "done":
-                if not self.cfg.get("cool_ask", True):
-                    self.st.cool_resume()          # automatic: the job's own arming still covers it
+                if not self.cfg.get("cool_ask", True) and self.armed:
+                    self.st.cool_resume()          # automatic, and the break was short enough to stay armed
                 else:
                     QTimer.singleShot(0, self._cool_continue)
             elif ph == "resumed":

@@ -211,14 +211,15 @@ def drag_canvas(p0, p1, steps=12):
 run(0.8)
 say("Project explorer: open a folder of vector files")
 w.explorer.set_folder(PROJ)
-run(6, until=lambda: len(w.explorer.cache) >= 5 and not w.explorer.pending)
+run(20, until=lambda: w.explorer.list.count() >= 5 and w.explorer.previews_settled() and
+    all(w.explorer.card(w.explorer.list.item(i).data(Qt.UserRole)) is not None for i in range(w.explorer.list.count())))
 run(0.6)
 files = [w.explorer.list.item(i).data(Qt.UserRole) for i in range(w.explorer.list.count())]
 check("explorer lists vector files as cards", len(files) == 5, f"{len(files)} cards")
 check("subfolder shown as chip", w.explorer.dirs.count() == 1 and w.explorer.dirs.isVisible())
 check("natural sort (cut1, cut2 before layered)",
       [os.path.basename(f) for f in files][:2] == ["cut1.svg", "cut2.svg"])
-check("thumbnails rendered", all(w.explorer.cache.get(f) for f in files), f"{len(w.explorer.cache)} thumbs")
+check("thumbnails rendered", all(w.explorer.card(f) is not None for f in files), f"{len(w.explorer.cache)} thumbs")
 
 say("Click cards to switch between files")
 for name in ("cut1.svg", "panels.svg", "layered.svg", "panels.svg"):
@@ -348,7 +349,7 @@ run(0.8)
 check("asked before discarding changes", "Unsaved changes" in asked)
 check("saved as next number", os.path.exists(os.path.join(PROJ, "panels2.svg")))
 check("then opened the clicked file", os.path.basename(w.current_file) == "cut2.svg")
-run(1.0, until=lambda: not w.explorer.pending)
+run(10, until=lambda: w.explorer.previews_settled())
 
 say("Reopen panels2.svg: position, presets and order come back")
 click_card("panels2.svg")

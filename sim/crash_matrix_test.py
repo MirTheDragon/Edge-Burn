@@ -64,6 +64,11 @@ SCENARIOS = [
     dict(id="close_yes_wifi", fault="close_yes", link="wifi", dark=1.0, m5=True, alive=False),
     dict(id="close_no_wifi", fault="close_no", link="wifi", dark=None, m5=False, alive=True),
     dict(id="watchdog_killed_wifi", fault="watchdog_killed", link="wifi", dark=1.5, m5=True, alive=False),
+    dict(id="watchdogs_killed_wifi", fault="watchdogs_killed", link="wifi", dark=1.5, m5=True, alive=False),
+    dict(id="frozen_watchdog_killed_wifi", fault="frozen_watchdog_killed", link="wifi", dark=5.0, m5=True,
+         alive=None),
+    dict(id="frozen_watchdog_killed_usb", fault="frozen_watchdog_killed", link="usb", dark=5.0, m5=True,
+         alive=None),
     dict(id="kill9_usb_locked", fault="kill9", link="usb", user="nobody", dark=1.5, m5=True, alive=False),
     dict(id="freeze_gil_usb_locked", fault="freeze_gil", link="usb", user="nobody", dark=5.0, m5=True,
          alive=True, gap=USB_EXCL_GAP),
@@ -156,7 +161,8 @@ def run(sc: dict, port: int) -> dict:
                 child.send_signal(signal.SIGCONT)
                 woke_at = sim_state(ev).get("now")
             window = WINDOW_S + (FREEZE_S if sc["fault"].startswith("freeze") else 0) + \
-                (8.0 if sc["fault"] == "sigstop_cont" else 0) + (3.0 if sc["fault"] == "watchdog_killed" else 0)
+                (8.0 if sc["fault"] == "sigstop_cont" else 0) + \
+                (3.0 if sc["fault"] in ("watchdog_killed", "watchdogs_killed") else 0)
             if since >= window:
                 break
         if child.poll() is not None and fault_wall is None:
@@ -212,10 +218,15 @@ def run(sc: dict, port: int) -> dict:
         who.append("machine side (M4 + lookahead cap)")
     r["switched_off_by"] = ", ".join(who) or "—"
     r["crash_log"] = bool(ctxt.strip())
-    if sc["fault"] == "watchdog_killed":
+    if sc["fault"] in ("watchdog_killed", "watchdogs_killed"):
         b = phases.get("before_app_kill", {})
-        r["watchdog_restarted"] = bool(b.get("watchdog_alive")) and b.get("watchdog_pid") != \
-            phases.get("fault", {}).get("watchdog_pid")
+        killed = b.get("killed_pids") or {}
+        now_pids = b.get("watchdog_pids") or {}
+        r["watchdog_restarted"] = bool(b.get("watchdog_alive")) and all(
+            now_pids.get(k) and now_pids.get(k) != v for k, v in killed.items()
+            if k in (("A", "B") if sc["fault"] == "watchdogs_killed" else ("A",)))
+    if sc["fault"] == "frozen_watchdog_killed":
+        r["watchdog_restarted"] = "was gone — started a new one" in wtxt
     return r
 
 
@@ -236,8 +247,9 @@ def verdict(sc, r) -> tuple[bool, list[str]]:
         why.append("app " + ("died" if sc["alive"] else "kept running") + " — expected the opposite")
     if r.get("burns_after_wake"):
         why.append(f"laser came back on for {r['burns_after_wake']} s after the app woke up")
-    if sc["fault"] == "watchdog_killed" and not r.get("watchdog_restarted"):
-        why.append("the killed watchdog process was not restarted")
+    if sc["fault"] in ("watchdog_killed", "watchdogs_killed", "frozen_watchdog_killed") \
+            and not r.get("watchdog_restarted"):
+        why.append("the killed watchdog was not restarted")
     return not why, why
 
 

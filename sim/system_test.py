@@ -35,10 +35,17 @@ def judge_checks(code, out):
     return code == 0 and n is not None, f"{n} checks passed" if n is not None else "no result line"
 
 
+PART_START = [0.0]
+
+
 def judge_ui(code, out):
-    txt = (ROOT / "UI_TEST.md").read_text() if (ROOT / "UI_TEST.md").exists() else ""
+    fresh = ROOT / "ui_test_out" / "UI_TEST.md"           # written by this run (the root copy is the committed one)
+    if not fresh.exists() or fresh.stat().st_mtime < PART_START[0]:
+        return False, "the UI test wrote no report in this run"
+    txt = fresh.read_text()
+    (ROOT / "UI_TEST.md").write_text(txt)                  # keep the committed copy current
     m = re.search(r"(\d+)/(\d+) checks passed", txt)
-    return bool(m and m.group(1) == m.group(2)), m.group(0) if m else "no UI_TEST.md result"
+    return bool(m and m.group(1) == m.group(2)), m.group(0) if m else "no result line"
 
 
 def judge_e2e(code, out):
@@ -82,6 +89,8 @@ PARTS = [
     ("suite: LaserGRBL extras", ["extras_test.py"], 600, judge_checks),
     ("suite: open G-code files", ["gcode_open_test.py"], 600, judge_checks),
     ("suite: custom buttons", ["custom_buttons_test.py"], 300, judge_checks),
+    ("suite: preview cards (cache + worker process)", ["preview_cache_test.py"], 300, judge_checks),
+    ("suite: laser re-arm (no laser without the prompt)", ["rearm_test.py"], 900, judge_checks),
     ("suite: run from position", ["run_from_test.py"], 600, judge_checks),
     ("suite: laser safety & watchdogs", ["laser_safety_test.py"], 900, judge_checks),
     ("suite: UI walkthrough", ["ui_test.py"], 900, judge_ui),
@@ -103,6 +112,7 @@ def main():
     for name, cmd, timeout, judge in todo:
         subprocess.run(["pkill", "-f", "tcp_sim_server"], capture_output=True)
         t = time.monotonic()
+        PART_START[0] = time.time()
         try:
             p = subprocess.run([PY, str(HERE / cmd[0])] + cmd[1:], capture_output=True, timeout=timeout, cwd=str(ROOT),
                                env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))

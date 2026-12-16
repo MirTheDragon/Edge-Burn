@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import sys
+from pathlib import Path
 import os
 import re
 import time
 
-from PySide6.QtCore import (Qt, Signal, QObject, QRunnable, QThreadPool, QSize, QRect, QRectF, QTimer,
+from PySide6.QtCore import (Qt, Signal, QObject, QSize, QRect, QRectF, QTimer,
                             QFileSystemWatcher, QPointF)
 from PySide6.QtGui import QImage, QPainter, QColor, QPen, QFont, QPixmap, QIcon, QFontMetrics, QAction
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QListWidget,
@@ -22,110 +25,235 @@ CARD = QSize(196, 178)
 ROLE_PATH = Qt.UserRole
 ROLE_KIND = Qt.UserRole + 1         # "dir" | "file" | "up"
 ROLE_META = Qt.UserRole + 2
-THUMB_DIR = CONFIG_DIR / "thumbs"
 
 
 def natural_key(s: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
 
 
-# ------------------------------------------------------------------ thumbnails (background threads)
-class _ThumbSignals(QObject):
-    ready = Signal(str, float, QImage, str)
-    cancelled = Signal(str)
+# ------------------------------------------------------------------ card pictures: a cache and a worker process
+PREVIEW_DIR = CONFIG_DIR / "previews"
+PREVIEW_KEEP_DAYS = 10          # a folder's cards go once you've worked on this many days without opening it
 
 
-class _ThumbJob(QRunnable):
-    def __init__(self, path, mtime, scheme, sig, cancel=None):
-        super().__init__()
-        self.path, self.mtime, self.scheme, self.sig = path, mtime, scheme, sig
-        self.key = ""
-        self.cancel = cancel or (lambda: False)     # a job started: stop and try again after it
+def _h(text: str, n: int = 16) -> str:
+    return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:n]
 
-    def run(self):
-        img = QImage(THUMB, QImage.Format_ARGB32_Premultiplied)
-        sc_ = self.scheme
-        img.fill(QColor(sc_.get("bg", theme.BG0)))
+
+class PreviewCache:
+    """Card pictures, kept only for folders you open in the Files tab: one cache folder per visited folder, one PNG
+    per file version (name + size + modification time + colour scheme). They are temporary: at each start, the
+    cards of folders not opened on the last PREVIEW_KEEP_DAYS days that Edge Burn was used are deleted (days, not
+    sessions: many starts on one day count once; days without work don't count)."""
+
+    def __init__(self, root=PREVIEW_DIR, keep_days: int = PREVIEW_KEEP_DAYS, today: str | None = None):
+        self.root = Path(root)
+        self.keep_days = max(1, int(keep_days))
+        import datetime
+        self.today = today or datetime.date.today().isoformat()
         try:
-            if self.path.lower().endswith((".nc", ".gcode", ".gc", ".ngc", ".tap", ".cnc")):
-                from .gcode_import import load_gcode, PREVIEW_MAX_LINES
-                imp = load_gcode(self.path, max_lines=PREVIEW_MAX_LINES)
-                shapes, doc = imp.shapes, imp.doc
-            elif self.path.lower().endswith((".eburn", ".ecut")):
-                from .model import load_project
-                shapes, doc = load_project(self.path)
-            else:
-                from .svg_import import import_svg, PREVIEW_MAX_POINTS
-                shapes, _, doc = import_svg(self.path, max_points=PREVIEW_MAX_POINTS, cancel=self.cancel)
-            polys = []
-            colors, skip = sc_.get("colors", {}), sc_.get("skip", ())
-            node = doc.node_colors(list(sc_["groups"])) if sc_.get("by_group") and sc_.get("groups") else {}
-            for s in shapes:
-                if not doc.visible(s.id, s.visible):
-                    continue
-                pre = getattr(s, "preset", "")
-                col = theme.style_color(colors.get(pre, theme.SEL))
-                if pre not in skip and s.id in node:            # same colours as the main window
-                    col = node[s.id]
-                polys += [(col, pl) for pl in s.world()]
-            pts = [p for _, pl in polys for p in pl]
-            if pts:
-                x0 = min(p[0] for p in pts); x1 = max(p[0] for p in pts)
-                y0 = min(p[1] for p in pts); y1 = max(p[1] for p in pts)
-                pad = 8
-                sc = min((THUMB.width() - 2 * pad) / max(x1 - x0, 1e-6), (THUMB.height() - 2 * pad) / max(y1 - y0, 1e-6))
-                ox = (THUMB.width() - (x1 - x0) * sc) / 2
-                oy = (THUMB.height() - (y1 - y0) * sc) / 2
-                # decimate to the card's pixels first: a Qt draw call holds Python's lock for its whole length, so
-                # one huge drawPolyline here would freeze the window (and the laser watchdog's heartbeat) for seconds
-                H = THUMB.height()
-                lines = {}
-                for col, pl in polys:
-                    out, lx, ly = [], None, None
-                    for x, y in pl:
-                        px, py = ox + (x - x0) * sc, H - (oy + (y - y0) * sc)
-                        if lx is None or abs(px - lx) + abs(py - ly) >= 0.6:
-                            out.append(QPointF(px, py))
-                            lx, ly = px, py
-                    if len(out) == 1:
-                        out.append(QPointF(out[0].x() + 0.5, out[0].y()))
-                    lines.setdefault(col, []).append(out)
-                p = QPainter(img)
-                p.setRenderHint(QPainter.Antialiasing)
-                for col, pls in lines.items():
-                    p.setPen(QPen(QColor(col), 1.1))
-                    for pts2 in pls:
-                        p.drawPolyline(pts2)
-                p.end()
-        except Exception as e:
-            from .svg_import import TooBig, Cancelled
-            if isinstance(e, Cancelled):
-                try:
-                    self.sig.cancelled.emit(self.path)
-                except RuntimeError:
-                    pass
-                return
-            p = QPainter(img)
-            p.setPen(QColor(theme.WARN))
-            txt = "too big to preview\n— opens if under the limit —" if isinstance(e, TooBig) else "can't preview"
-            if isinstance(e, TooBig) and (e.points > 1_000_000 or "shapes" in str(e)):
-                txt = f"too big to open\n{e.points / 1e6:.1f} M {'lines' if 'lines' in str(e) else 'points'}"
-            p.drawText(img.rect(), Qt.AlignCenter, txt)
-            p.end()
+            self.root.mkdir(parents=True, exist_ok=True)
+            days_f = self.root / "workdays.json"
+            try:
+                days = json.load(open(days_f))
+            except (OSError, ValueError):
+                days = []
+            if self.today not in days:
+                days.append(self.today)
+                days = sorted(set(days))[-400:]
+                tmp = str(days_f) + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(days, f)
+                os.replace(tmp, days_f)
+            self.days = days
+            self.evict()
+            old = CONFIG_DIR / "thumbs"                # the single shared cache of earlier versions
+            if old.exists() and self.root == PREVIEW_DIR:
+                import shutil
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            self.days = [self.today]
+
+    def evict(self) -> list:
+        """Delete the cards of folders not opened on any of the last keep_days work days."""
+        import shutil
+        gone = []
+        for d in self.root.iterdir() if self.root.exists() else []:
+            if not d.is_dir():
+                continue
+            try:
+                last = json.load(open(d / "folder.json")).get("last_day", "")
+            except (OSError, ValueError):
+                last = ""
+            if sum(1 for day in self.days if day > last) >= self.keep_days:
+                shutil.rmtree(d, ignore_errors=True)
+                gone.append(d.name)
+        return gone
+
+    def dir_for(self, folder: str) -> Path:
+        return self.root / _h(os.path.normcase(os.path.abspath(folder)))
+
+    def visit(self, folder: str, names=None):
+        """Opening a folder: mark it used today, and drop cards of files that are no longer there."""
+        d = self.dir_for(folder)
         try:
-            THUMB_DIR.mkdir(parents=True, exist_ok=True)
-            img.save(str(_thumb_file(self.path, self.mtime, self.key)))
-        except Exception:
-            pass
-        try:
-            self.sig.ready.emit(self.path, self.mtime, img, self.key)
-        except RuntimeError:                     # the window closed while this preview was being made
+            d.mkdir(parents=True, exist_ok=True)
+            tmp = d / "folder.json.tmp"
+            with open(tmp, "w") as f:
+                json.dump({"folder": os.path.abspath(folder), "last_day": self.today}, f)
+            os.replace(tmp, d / "folder.json")
+            if names is not None:
+                keep = {_h(n, 12) for n in names}
+                for f in d.iterdir():
+                    if f.suffix in (".png", ".err") and f.name.split("-", 1)[0] not in keep:
+                        f.unlink(missing_ok=True)
+        except OSError:
             pass
 
+    def key(self, path: str, st, scheme_key: str) -> str:
+        return f"{_h(os.path.basename(path), 12)}-{st.st_size}-{st.st_mtime_ns}-{_h(scheme_key, 8)}"
 
-def _thumb_file(path, mtime, key=""):
-    h = hashlib.sha1(f"{os.path.abspath(path)}|{mtime}|{key}".encode()).hexdigest()[:20]
-    return THUMB_DIR / f"{h}.png"
+    def files(self, path: str, key: str) -> tuple[Path, Path]:
+        d = self.dir_for(os.path.dirname(path))
+        return d / f"{key}.png", d / f"{key}.err"
+
+    def older(self, path: str, key: str):
+        """The newest card of an earlier version of this file (shown, dated, until the new one is ready)."""
+        d = self.dir_for(os.path.dirname(path))
+        try:
+            cands = [f for f in d.glob(_h(os.path.basename(path), 12) + "-*.png") if f.stem != key]
+        except OSError:
+            return None
+        return max(cands, key=lambda f: f.stat().st_mtime) if cands else None
+
+    def prune_versions(self, path: str, key: str):
+        d = self.dir_for(os.path.dirname(path))
+        for f in d.glob(_h(os.path.basename(path), 12) + "-*"):
+            if f.stem != key and f.suffix in (".png", ".err"):
+                f.unlink(missing_ok=True)
+
+
+def _cfg_keep_days() -> int:
+    try:
+        return int(json.load(open(CONFIG_DIR / "app.json")).get("preview_keep_days", PREVIEW_KEEP_DAYS))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return PREVIEW_KEEP_DAYS
+
+
+def _card_error_text(e: dict) -> str:
+    if e.get("too_big"):
+        from .svg_import import MAX_POINTS
+        if e.get("what") == "shapes" or (e.get("points") or 0) > MAX_POINTS:
+            return f"too big to open\n{(e.get('points') or 0) / 1e6:.1f} M {e.get('what', 'points')}"
+        return "too big to preview\n— opens if under the limit —"
+    if "too long" in (e.get("error") or ""):
+        return "too slow to preview"
+    return "can't preview"
+
+
+class PreviewWorker(QObject):
+    """Runs preview_worker.py as a separate, low-priority process and feeds it one file at a time, smallest first.
+    Its own process, so rendering can never freeze the window or delay the laser streamer."""
+    done = Signal(str, str, dict)              # path, key, result
+
+    TIMEOUT_S = 90.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.proc = None
+        self.queue: dict[str, tuple] = {}      # path → (size, key, out, scheme)
+        self.current = None                    # (id, path, key, size)
+        self.n = 0
+        self.renders = 0
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self._timeout)
+        self._buf = b""
+
+    def request(self, path, size, key, out, scheme):
+        if self.current and self.current[1] == path and self.current[2] == key:
+            return
+        self.queue[path] = (size, key, out, scheme)
+        QTimer.singleShot(0, self._next)
+
+    def clear(self):
+        self.queue.clear()
+
+    def busy_with(self, path) -> bool:
+        return path in self.queue or bool(self.current and self.current[1] == path)
+
+    def _start(self):
+        from PySide6.QtCore import QProcess
+        self.proc = QProcess(self)
+        exe = sys.executable
+        if sys.platform == "win32" and exe.lower().endswith("python.exe"):
+            alt = exe[:-10] + "pythonw.exe"
+            exe = alt if os.path.exists(alt) else exe
+        self.proc.readyReadStandardOutput.connect(self._read)
+        self.proc.finished.connect(self._ended)
+        self.proc.start(exe, ["-E", "-s", os.path.join(os.path.dirname(os.path.abspath(__file__)), "preview_worker.py")])
+        self._buf = b""
+
+    def _next(self):
+        if self.current or not self.queue:
+            return
+        from PySide6.QtCore import QProcess
+        if self.proc is None or self.proc.state() == QProcess.NotRunning:
+            self._start()
+        path = min(self.queue, key=lambda k: self.queue[k][0])              # smallest file first
+        size, key, out, scheme = self.queue.pop(path)
+        self.n += 1
+        self.current = (self.n, path, key, size)
+        req = {"id": self.n, "path": path, "out": str(out), "scheme": scheme}
+        self.proc.write((json.dumps(req) + "\n").encode())
+        self.timer.start(int(self.TIMEOUT_S * 1000))
+
+    def _read(self):
+        self._buf += bytes(self.proc.readAllStandardOutput())
+        while b"\n" in self._buf:
+            line, self._buf = self._buf.split(b"\n", 1)
+            try:
+                res = json.loads(line)
+            except ValueError:
+                continue
+            if self.current and res.get("id") == self.current[0]:
+                self._finish(res)
+
+    def _finish(self, res):
+        self.timer.stop()
+        _, path, key, size = self.current
+        self.current = None
+        self.renders += 1
+        if size > 5_000_000 or self.renders % 200 == 0:
+            self._restart()                                                # give the big file's memory back
+        self.done.emit(path, key, res)
+        QTimer.singleShot(0, self._next)
+
+    def _restart(self):
+        if self.proc is not None:
+            p, self.proc = self.proc, None
+            try:
+                p.finished.disconnect(self._ended)
+            except (RuntimeError, TypeError):
+                pass
+            p.kill()
+            p.waitForFinished(1000)
+            p.deleteLater()
+
+    def _timeout(self):
+        if self.current:
+            self._restart()
+            self._finish({"ok": False, "error": "took too long to preview"})
+
+    def _ended(self, *a):
+        if self.current:                                                   # crashed on this file
+            self._finish({"ok": False, "error": "the preview worker stopped on this file"})
+
+    def stop(self):
+        self.queue.clear()
+        self.current = None
+        self.timer.stop()
+        self._restart()
 
 
 # ------------------------------------------------------------------ card painting
@@ -170,12 +298,24 @@ class CardDelegate(QStyledItemDelegate):
         clip.addRoundedRect(QRectF(tr), theme.RADIUS, theme.RADIUS)
         p.save()
         p.setClipPath(clip)
-        if img is not None:
+        if isinstance(img, QImage):
             p.drawImage(tr, img)
+            if path in self.ex.updating:                     # an earlier version's card: a new one is on its way
+                f = QFont(p.font())
+                f.setPointSizeF(7.5)
+                p.setFont(f)
+                badge = QRect(tr.right() - 62, tr.bottom() - 16, 58, 13)
+                p.fillRect(badge, QColor(0, 0, 0, 150))
+                p.setPen(QColor(theme.TEXT))
+                p.drawText(badge, Qt.AlignCenter, "updating…")
         else:
             p.fillRect(tr, QColor(theme.BG0))
-            p.setPen(QColor(theme.TEXT_DIM))
-            p.drawText(tr, Qt.AlignCenter, "preview after the job" if path in self.ex.deferred else "…")
+            if isinstance(img, dict):
+                p.setPen(QColor(theme.WARN))
+                p.drawText(tr, Qt.AlignCenter, _card_error_text(img))
+            else:
+                p.setPen(QColor(theme.TEXT_DIM))
+                p.drawText(tr, Qt.AlignCenter, "…")
         p.restore()
         y = tr.bottom() + 6
         f.setPointSizeF(9.5)
@@ -221,17 +361,16 @@ class FileExplorer(QWidget):
         self.folder = ""
         self.current = ""
         self.dirty = False
-        self.scheme = {"colors": dict(colors or {}), "skip": [], "by_group": False, "groups": [], "bg": theme.BG0}
+        self.scheme = {"colors": dict(colors or {}), "skip": [], "by_group": False, "groups": [], "bg": theme.BG0,
+                       "theme": theme.NAME}
         self.scheme_key = repr(sorted(self.scheme.items()))
-        self.cache: dict[str, tuple[float, str, QImage]] = {}
-        self.pending: set[str] = set()
-        self.pool = QThreadPool(self)
-        self.pool.setMaxThreadCount(1)            # one preview at a time: bounded memory, the UI thread keeps up
-        self.busy = lambda: False                 # set by the window: True while the laser may be on
-        self.deferred: set[str] = set()           # previews held back during a job
-        self.sig = _ThumbSignals()
-        self.sig.ready.connect(self._thumb_ready)
-        self.sig.cancelled.connect(self._thumb_cancelled)
+        self.cache: dict[str, tuple] = {}        # path → (stat signature, key, QImage | error dict, dated?)
+        self.updating: set[str] = set()           # cards showing an older picture while the new one is made
+        self.busy = lambda: False                 # (kept for the window; previews run in their own process now)
+        self.deferred: set[str] = set()
+        self.store = PreviewCache(keep_days=_cfg_keep_days())
+        self.worker = PreviewWorker(self)
+        self.worker.done.connect(self._thumb_ready)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 6, 4, 4)
@@ -472,9 +611,7 @@ class FileExplorer(QWidget):
             return
         if self.folder and self.folder in self.watcher.directories():
             self.watcher.removePath(self.folder)
-        self.pool.clear()                         # previews queued for the old folder: not needed any more
-        self.pending.clear()
-        self.deferred.clear()
+        self.worker.clear()                       # previews queued for the old folder: not needed any more
         self.folder = os.path.normpath(folder)
         self.path_le.setText(self.folder)
         self.watcher.addPath(self.folder)
@@ -540,42 +677,56 @@ class FileExplorer(QWidget):
             it.setToolTip(path)
             self.list.addItem(it)
         self.list.verticalScrollBar().setValue(scroll)
-        for name, _, _ in files:                   # prefetch previews in the background
+        self.store.visit(self.folder, [name for name, _, _ in files])   # a visited folder: its cards are kept
+        for name, _, _ in files:                   # queue previews (the worker takes the smallest file first)
             self.thumb(os.path.join(self.folder, name))
         self.info.setText(f"{len(files)} file(s)" + (f" · {len(dirs)} folder(s)" if dirs else ""))
 
     # -------------------------------------------------------------- thumbnails
     def thumb(self, path):
+        """The card picture for this file: a QImage, an error dict (shown as text), or None (not made yet).
+        Called on every paint, so cheap: one stat() and a dictionary look-up."""
         try:
-            mtime = os.path.getmtime(path)
+            st = os.stat(path)
         except OSError:
             return None
-        sk = self.scheme_key
+        sig = (st.st_size, st.st_mtime_ns, self.scheme_key)
         c = self.cache.get(path)
-        if c and c[0] == mtime and c[1] == sk:
+        if c and c[0] == sig:
             return c[2]
-        f = _thumb_file(path, mtime, sk)
-        if f.exists():
-            img = QImage(str(f))
+        key = self.store.key(path, st, self.scheme_key)
+        png, err = self.store.files(path, key)
+        if png.exists():
+            img = QImage(str(png))
             if not img.isNull():
-                self.cache[path] = (mtime, sk, img)
+                self.cache[path] = (sig, key, img, False)
+                self.updating.discard(path)
                 return img
-        key = f"{path}|{mtime}|{sk}"
-        if self.busy():                           # laser on: previews wait (they compete with the streamer)
-            self.deferred.add(path)
-            return c[2] if c else None
-        if key not in self.pending:
-            self.pending.add(key)
-            job = _ThumbJob(path, mtime, dict(self.scheme), self.sig, cancel=lambda: self.busy())
-            job.key = sk
-            self.pool.start(job)
-        return c[2] if c else None                     # old picture until the new one is ready
+        if err.exists():
+            try:
+                e = json.load(open(err))
+                self.cache[path] = (sig, key, e, False)
+                self.updating.discard(path)
+                return e
+            except (OSError, ValueError):
+                pass
+        if not self.worker.busy_with(path) or (self.worker.queue.get(path, (0, key))[1] != key):
+            self.worker.request(path, st.st_size, key, png, dict(self.scheme))
+        old = c[2] if c else None
+        if old is None:                                       # an earlier version's card, until the new one
+            f = self.store.older(path, key)
+            if f is not None:
+                img = QImage(str(f))
+                old = None if img.isNull() else img
+        if old is not None:
+            self.updating.add(path)
+        return old
 
     def set_scheme(self, colors: dict, skip=(), by_group=False, groups=(), bg=None):
         """Card previews use the same colours as the main window: preset colours, or the layer / group
         colours of the current theme. A change re-renders the cards (each colour scheme is cached)."""
         sch = {"colors": dict(colors), "skip": sorted(skip), "by_group": bool(by_group),
-               "groups": list(groups), "bg": bg or theme.BG0}
+               "groups": list(groups), "bg": bg or theme.BG0, "theme": theme.NAME}
         key = repr(sorted(sch.items()))
         if key == self.scheme_key:
             return
@@ -590,23 +741,36 @@ class FileExplorer(QWidget):
     def colors(self, v):
         self.set_scheme(v, self.scheme["skip"], self.scheme["by_group"], self.scheme["groups"], self.scheme["bg"])
 
-    def _thumb_cancelled(self, path):
-        """A preview stopped because a job started: make it after the job."""
-        self.pending = {k for k in self.pending if not k.startswith(path + "|")}
-        self.deferred.add(path)
-        self.list.viewport().update()
-
     def resume_previews(self):
-        """The job ended: make the previews that were held back."""
-        if self.deferred and not self.busy():
-            self.deferred.clear()
-            self.list.viewport().update()
+        """(Previews no longer pause during a job: they run in their own low-priority process.)"""
 
-    def _thumb_ready(self, path, mtime, img, key=""):
-        self.pending.discard(f"{path}|{mtime}|{key}")
-        if key == self.scheme_key or path not in self.cache:
-            self.cache[path] = (mtime, key, img)
+    def _thumb_ready(self, path, key, res):
+        png, err = self.store.files(path, key)
+        if not res.get("ok"):
+            try:
+                tmp = str(err) + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(res, f)
+                os.replace(tmp, err)
+            except OSError:
+                pass
+        self.store.prune_versions(path, key)
+        self.cache.pop(path, None)
+        self.updating.discard(path)
         self.list.viewport().update()
+
+    def previews_settled(self) -> bool:
+        """No preview waiting or being made."""
+        return not self.worker.queue and not self.worker.current
+
+    def card(self, path):
+        """The finished card for the current version and colours (QImage or error dict), else None."""
+        img = self.thumb(path)
+        return None if path in self.updating else img
+
+    def shutdown(self):
+        """The window closes: stop the preview worker."""
+        self.worker.stop()
 
     # -------------------------------------------------------------- interaction
     def set_current(self, path: str, dirty: bool = False):

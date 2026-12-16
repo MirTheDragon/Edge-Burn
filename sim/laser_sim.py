@@ -41,6 +41,32 @@ def _dump_events(a, dev, now_sim, state):
         os.replace(a.burns + ".tmp", a.burns)
 
 
+def _control(a, dev, t, state):
+    """--control FILE: each new line is an event from the machine side, applied once:
+    hold / resume (the machine's own buttons, a door switch), stall N (no bytes either way for N s, link kept)."""
+    if not a.control or t - state.get("ct", -1) < 0.05:
+        return
+    state["ct"] = t
+    try:
+        lines = open(a.control).read().splitlines()
+    except OSError:
+        return
+    for ln in lines[state.get("cn", 0):]:
+        w = ln.split()
+        if not w:
+            continue
+        if w[0] == "hold":
+            dev.receive(b"!", t)
+            dev.events.append((round(t, 3), "machine_hold"))
+        elif w[0] == "resume":
+            dev.receive(b"~", t)
+            dev.events.append((round(t, 3), "machine_resume"))
+        elif w[0] == "stall":
+            state["stall_until"] = t + float(w[1])
+            dev.events.append((round(t, 3), "stall"))
+    state["cn"] = len(lines)
+
+
 def run_tcp(a):
     dev = SimGrbl(homing=True, ip=a.host if a.host not in ("0.0.0.0", "") else "192.168.1.57")
     srv = socket.socket()
@@ -88,7 +114,9 @@ def run_tcp(a):
             else:
                 due = max(now + lat(), to_dev[-1][0] if to_dev else 0)
                 to_dev.append((due, data))
-        while to_dev and to_dev[0][0] <= now:
+        _control(a, dev, now - t0, dump_state)
+        stalled = now - t0 < dump_state.get("stall_until", -1)
+        while to_dev and to_dev[0][0] <= now and not stalled:
             dev.receive(to_dev.popleft()[1], now - t0)
         dev.step(now - t0, max(now - last, 1e-4))
         _dump_events(a, dev, now - t0, dump_state)
@@ -97,7 +125,7 @@ def run_tcp(a):
             due = max(now + lat(), to_host[-1][0] if to_host else 0)
             to_host.append((due, bytes(out)))
             out.clear()
-        while to_host and to_host[0][0] <= now:
+        while to_host and to_host[0][0] <= now and not stalled:
             chunk = to_host.popleft()[1]
             if client:
                 try:
@@ -184,5 +212,6 @@ if __name__ == "__main__":
     ap.add_argument("--burns", default="", help="write every burned segment here (Python literal, ~1/s)")
     ap.add_argument("--dump-interval", type=float, default=0.25, help="seconds between --events refreshes")
     ap.add_argument("--share-pty", action="store_true", help="serial: make the port openable by any user")
+    ap.add_argument("--control", default="", help="tcp: file of machine-side events (hold / resume / stall N)")
     a = ap.parse_args()
     run_tcp(a) if a.mode == "tcp" else run_serial(a)

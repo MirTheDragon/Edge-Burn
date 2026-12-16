@@ -175,9 +175,19 @@ class StallWatchdog(threading.Thread):
     def watching(self):
         return self._watching
 
+    also = None            # called twice a second from this thread (Edge Burn: restart missing watchdog processes,
+                           # which then still works while the UI thread is frozen)
+
     def run(self):
+        n = 0
         while True:
             time.sleep(0.1)
+            n += 1
+            if self.also is not None and n % 5 == 0:
+                try:
+                    self.also()
+                except Exception:
+                    pass
             with self._lock:
                 gap = time.monotonic() - self._beat
                 fire = self._watching and gap > self.STALL_S
@@ -202,56 +212,87 @@ class StallWatchdog(threading.Thread):
 
 # ---------------------------------------------------------------- watchdog process (client side)
 class WatchdogProcess:
-    """Starts watchdog_proc.py and keeps it informed: a heartbeat with 'job running?' and where the laser
-    is connected. If the beats stop or the pipe breaks (Edge Burn crashed / was killed / froze) while a
-    job runs, the watchdog process switches the laser off itself."""
+    """The watchdog pair (watchdog_proc.py, roles A and B). Edge Burn writes a heartbeat into a shared file in
+    ~/.edge_burn/run/<pid>/: a counter, "job running?" and where the laser is connected. Each watchdog switches the
+    laser off if Edge Burn ends or freezes during a job, and restarts its partner if it disappears; Edge Burn
+    restarts missing watchdogs too (ensure(), from the UI thread and from the stall-watchdog thread)."""
+
+    ROLES = ("A", "B")
 
     def __init__(self):
-        self.p = None
         self.job = False
         self.ep = None
+        self.hb = None
+        self.run = None
+        self.started = False
+        self._bye = False
 
+    # ------------------------------------------------------------ start / keep alive
     def start(self) -> bool:
-        import subprocess
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watchdog_proc.py")
-        exe = sys.executable
-        if sys.platform == "win32" and exe.lower().endswith("python.exe"):
-            alt = exe[:-10] + "pythonw.exe"
-            exe = alt if os.path.exists(alt) else exe
-        flags = 0x08000000 if sys.platform == "win32" else 0      # CREATE_NO_WINDOW
+        from . import watchdog_proc as wp
+        base = os.path.join(os.path.expanduser("~"), ".edge_burn", "run")
         try:
-            self.p = subprocess.Popen([exe, "-E", "-s", script, str(os.getpid())], stdin=subprocess.PIPE,
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
-            return True
+            os.makedirs(base, exist_ok=True)
+            for d in os.listdir(base):                       # leftovers of Edge Burns that are gone
+                if d.isdigit() and int(d) != os.getpid() and not wp.pid_alive(int(d)):
+                    import shutil
+                    shutil.rmtree(os.path.join(base, d), ignore_errors=True)
+            self.run = os.path.join(base, str(os.getpid()))
+            os.makedirs(self.run, exist_ok=True)
+            if self.hb is None:
+                self.hb = wp.Heartbeat(os.path.join(self.run, "hb.bin"), write=True)
+            self._bye = False
+            self.beat()
+            self.started = True
+            ok = [wp.spawn(self.run, os.getpid(), r) or self._role_alive(r) for r in self.ROLES]
+            return any(ok)
         except OSError:
-            self.p = None
             return False
 
-    def alive(self) -> bool:
-        return self.p is not None and self.p.poll() is None
-
-    def _send(self, msg: str):
-        if not self.alive():
-            return
+    def _role_pid(self, role) -> int:
+        import json
         try:
-            self.p.stdin.write((msg + "\n").encode())
-            self.p.stdin.flush()
-        except (OSError, ValueError):
-            pass
+            return int(json.load(open(os.path.join(self.run, f"wd-{role}.json"))).get("pid", 0))
+        except (OSError, ValueError, TypeError):
+            return 0
 
+    def _role_alive(self, role) -> bool:
+        from . import watchdog_proc as wp
+        return bool(self.run) and wp.pid_alive(self._role_pid(role))
+
+    def pids(self) -> dict:
+        return {r: self._role_pid(r) for r in self.ROLES} if self.run else {}
+
+    def alive(self) -> bool:
+        """Both watchdogs registered and running."""
+        return bool(self.run) and all(self._role_alive(r) for r in self.ROLES)
+
+    def ensure(self) -> list:
+        """Start any watchdog that is missing; returns the roles started. Safe from any thread."""
+        if not self.started or self._bye or not self.run:
+            return []
+        from . import watchdog_proc as wp
+        return [r for r in self.ROLES if not self._role_alive(r) and wp.spawn(self.run, os.getpid(), r)]
+
+    # ------------------------------------------------------------ heartbeat
     def set_job(self, running: bool, endpoint: dict | None):
+        if running and not self.job and self.run:
+            try:
+                os.remove(os.path.join(self.run, "action.lock"))     # a new job is a new incident
+            except OSError:
+                pass
         self.job, self.ep = running, (dict(endpoint) if endpoint else None)
         self.beat()
 
     def beat(self):
-        import json
-        self._send(json.dumps({"beat": time.time(), "job": self.job, "ep": self.ep}))
+        if self.hb is not None:
+            try:
+                self.hb.write({"pid": os.getpid(), "job": self.job, "ep": self.ep, "bye": self._bye})
+            except (OSError, ValueError):
+                pass
 
     def stop(self):
-        """Normal exit: tell the watchdog to stand down (it won't act on the closed pipe)."""
-        self._send('{"bye": true}')
-        try:
-            if self.p:
-                self.p.stdin.close()
-        except OSError:
-            pass
+        """Normal exit: tell the watchdogs to stand down (they won't act on Edge Burn ending)."""
+        self._bye = True
+        self.job = False
+        self.beat()

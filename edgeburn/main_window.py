@@ -2322,8 +2322,7 @@ class MainWindow(QMainWindow):
         save_app(self.cfg)
         self.grbl.shutdown()                             # laser off, watchdog process stands down
         self.grbl.disconnect()
-        self.explorer.pool.clear()                       # no preview thread may outlive the window: one still
-        self.explorer.pool.waitForDone(3000)             # running when Python shuts down can hang the exit
+        self.explorer.shutdown()                         # stop the preview worker process
         from PySide6.QtWidgets import QApplication
         for f in (self.numpad, self._decimal_fix):       # app-wide filters must not outlive the window
             QApplication.instance().removeEventFilter(f)

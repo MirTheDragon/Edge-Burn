@@ -77,7 +77,7 @@ from edgeburn.main_window import MainWindow                     # noqa: E402
 w = MainWindow()
 eb_main._GRBL = w.grbl
 import atexit                                                   # noqa: E402
-atexit.register(lambda: (w.explorer.pool.clear(), w.explorer.pool.waitForDone(3000)))
+atexit.register(lambda: w.explorer.shutdown())
 app.aboutToQuit.connect(w.grbl.shutdown)
 w.resize(1500, 950)
 w.show()
@@ -164,15 +164,15 @@ if mode == "preview":
     folder = tempfile.mkdtemp()
     os.symlink(path, os.path.join(folder, os.path.basename(path)))
     ready = []
-    w.explorer.sig.ready.connect(lambda p, m, img, k: ready.append(time.perf_counter()))
+    w.explorer.worker.done.connect(lambda p, k, res: ready.append((time.perf_counter(), res)))
     lag.reset()
     t0 = time.perf_counter()
     w.tabs.setCurrentIndex(0)
     w.explorer.set_folder(folder)
     done = pump(float(os.environ.get("EB_PREVIEW_TIMEOUT", 900)), lambda: ready)
-    imp = IMPORTS[-1] if IMPORTS else {}
-    out(phase="preview", done=done, seconds=round((ready[0] if ready else time.perf_counter()) - t0, 2),
-        parsed=imp.get("ok"), error=imp.get("error"), **lag.report())
+    res = ready[0][1] if ready else {}
+    out(phase="preview", done=done, seconds=round((ready[0][0] if ready else time.perf_counter()) - t0, 2),
+        parsed=bool(res.get("ok")), error=res.get("error"), **lag.report())
     if os.environ.get("EB_FREEZE_SAMPLER"):
         atexit_dump()
 
@@ -245,13 +245,14 @@ elif mode == "job":
     out(phase="job_started", connected=ok, homed=homed, started=started, lines=len(prog.lines),
         est_s=round(w.job.timeline[-1][6], 1) if w.job.timeline else 0)
     lag.reset()
+    CARDS = []
+    w.explorer.worker.done.connect(lambda p, k, res: CARDS.append(os.path.basename(p)))
     if browse:
         pump(2.0)
         w.tabs.setCurrentIndex(0)
         w.explorer.set_folder(browse)                    # the operator browses a folder of huge files mid-cut
         pump(1.0)
-        out(phase="browsing", folder=browse, files=len(os.listdir(browse)), previews_started=len(IMPORTS),
-            deferred=len(w.explorer.deferred))
+        out(phase="browsing", folder=browse, files=len(os.listdir(browse)))
     if os.environ.get("EB_TRY_OPEN"):                    # the operator double-clicks a big file mid-cut
         pump(2.0)
         n_before, d_before = len(w.shapes), len(DIALOGS)
@@ -270,7 +271,7 @@ elif mode == "job":
         st0 = sim_state()
         out(phase="fault", kind=fault, t=round(time.monotonic() - t_start, 2), laser_on=w.grbl._laser_may_be_on(),
             sim_now=st0.get("now"), burns=st0.get("burns"), last_burn_t=st0.get("last_burn_t"),
-            watchdog_pid=w.grbl.wdp.p.pid if w.grbl.wdp.p else None)
+            watchdog_pids=w.grbl.wdp.pids())
         import crash_faults
         crash_faults.inject(fault, w, app)
         pump(0.6)                                        # (after a freeze: let the app react to waking up)
@@ -284,13 +285,9 @@ elif mode == "job":
     st = w.grbl.stall
     out(phase="job_end", finished=finished, seconds=round(time.monotonic() - t_start, 1),
         job_state=w.grbl.st.job_state, stall_max_gap_s=round(st.max_gap, 3),
-        wake_stops=getattr(w.grbl, "wake_stops", 0),
+        wake_stops=getattr(w.grbl, "wake_stops", 0), cards_made=len(CARDS),
         watchdog_tripped=bool(st.tripped), watchdog_why=(st.tripped or {}).get("why"),
         events=[k for _, k in events][-12:], imports=IMPORTS[-15:], **lag.report())
-    if browse and finished:                              # held-back previews must follow once the laser is off
-        n0 = len(IMPORTS)
-        pump(float(os.environ.get("EB_AFTER_JOB_S", 90)), lambda: len(IMPORTS) - n0 >= min(3, len(os.listdir(browse))))
-        out(phase="after_job_previews", made=len(IMPORTS) - n0, deferred_left=len(w.explorer.deferred), **lag.report())
     if os.environ.get("EB_FREEZE_SAMPLER"):
         atexit_dump()
     if "--hold-open" in sys.argv:

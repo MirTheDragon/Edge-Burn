@@ -1,34 +1,183 @@
-"""Edge Burn laser watchdog: a separate process that switches the laser off if Edge Burn dies mid-job.
+"""Edge Burn laser watchdog: one of a pair of separate processes that switch the laser off if Edge Burn dies or
+freezes mid-job — and that keep each other alive.
 
-Started by Edge Burn (laser_safety.WatchdogProcess) with its parent's PID. It reads JSON heartbeats on stdin:
-    {"beat": <time>, "job": true/false, "ep": {connection}}      every 0.25 s
-    {"bye": true}                                                normal exit: stand down
-If the pipe closes without "bye" (crash, killed, Windows tearing the process down) or the beats stop for
-HANG_S while a job runs (frozen), it opens the laser connection itself and sends feed hold, reset and M5.
-A USB port only frees up once Edge Burn is gone, so for a frozen app it keeps retrying; over WiFi, ESP32
-boards let the newest client take over, so it gets through straight away.
+    watchdog_proc.py --run DIR --app-pid PID --role A|B
+
+Edge Burn writes a heartbeat into DIR/hb.bin (a small memory-mapped file, see Heartbeat below) four times a
+second: a counter, "job running?" and where the laser is connected. Each watchdog:
+  - watches Edge Burn's process: if it ends during a job (crash, killed, Windows tearing it down), or the
+    heartbeat counter stops for HANG_S during a job (frozen), it opens the laser connection itself and sends
+    feed hold, reset and M5;
+  - watches its partner (role A watches B and B watches A): if the partner is gone while Edge Burn is still
+    there (running or frozen), it starts a new one. Edge Burn restarts missing watchdogs too.
+Only one of them acts on an incident: the first to create DIR/action.lock; the other takes over only if that one
+dies before it has finished. A USB port only frees up once Edge Burn is gone, so for a frozen app it keeps
+retrying; over WiFi, ESP32 boards let the newest client take over, so it gets through straight away.
 Only the standard library is used, so it starts fast and has nothing to break. Log: ~/.edge_burn/watchdog.log
 """
 import json
+import mmap
 import os
 import socket
+import struct
+import subprocess
 import sys
-import threading
 import time
 
 HANG_S = 4.0
+HB_SIZE = 4096
 LOG = os.path.join(os.path.expanduser("~"), ".edge_burn", "watchdog.log")
+ROLE = "?"
 
 
 def log(msg):
     try:
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
         with open(LOG, "a", encoding="utf-8") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + f"[{ROLE}] " + msg + "\n")
     except OSError:
         pass
 
 
+# ---------------------------------------------------------------------------------------------- processes
+def pid_alive(pid: int) -> bool:
+    if not pid or pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        h = k32.OpenProcess(0x00100000 | 0x1000, False, int(pid))       # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            return k32.WaitForSingleObject(h, 0) == 0x102              # WAIT_TIMEOUT: still running
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open(f"/proc/{int(pid)}/stat") as f:                     # a zombie has ended
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+class AppWatch:
+    """Edge Burn's process, held by handle where the OS allows it (no confusion with a reused PID)."""
+
+    def __init__(self, pid: int):
+        self.pid, self.h, self.fd = pid, None, None
+        if sys.platform == "win32":
+            import ctypes
+            self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            self.h = self.k32.OpenProcess(0x00100000, False, int(pid))      # SYNCHRONIZE
+        elif hasattr(os, "pidfd_open"):
+            try:
+                self.fd = os.pidfd_open(int(pid))
+            except OSError:
+                self.fd = None
+
+    def alive(self) -> bool:
+        if self.h:
+            return self.k32.WaitForSingleObject(self.h, 0) == 0x102
+        if self.fd is not None:
+            import select
+            r, _, _ = select.select([self.fd], [], [], 0)
+            return not r                                                    # readable = it has ended
+        return pid_alive(self.pid)
+
+
+def spawn(run: str, app_pid: int, role: str) -> bool:
+    """Start a watchdog for `role`, unless one is registered and alive or another start is under way."""
+    reg = os.path.join(run, f"wd-{role}.json")
+    try:
+        if pid_alive(json.load(open(reg)).get("pid", 0)):
+            return False
+    except (OSError, ValueError):
+        pass
+    lock = os.path.join(run, f"spawn-{role}.lock")
+    try:
+        if time.time() - os.path.getmtime(lock) > 3.0:
+            os.remove(lock)                                                 # a start that never registered
+    except OSError:
+        pass
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+    except OSError:
+        return False
+    exe = sys.executable
+    if sys.platform == "win32" and exe.lower().endswith("python.exe"):
+        alt = exe[:-10] + "pythonw.exe"
+        exe = alt if os.path.exists(alt) else exe
+    flags = (0x08000000 | 0x00000200) if sys.platform == "win32" else 0     # no window, own process group
+    try:
+        subprocess.Popen([exe, "-E", "-s", os.path.abspath(__file__), "--run", run, "--app-pid", str(app_pid),
+                          "--role", role], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=flags, start_new_session=sys.platform != "win32")
+        return True
+    except OSError:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+        return False
+
+
+# ---------------------------------------------------------------------------------------------- heartbeat
+class Heartbeat:
+    """The shared heartbeat: [counter u64][length u32][JSON]. The writer makes the counter odd while it writes
+    and even when done, so a reader never takes a half-written beat."""
+
+    def __init__(self, path: str, write: bool):
+        self.path = path
+        if write:
+            with open(path, "wb") as f:
+                f.write(b"\0" * HB_SIZE)
+            self.f = open(path, "r+b")
+            self.m = mmap.mmap(self.f.fileno(), HB_SIZE)
+        else:
+            self.f = open(path, "rb")
+            self.m = mmap.mmap(self.f.fileno(), HB_SIZE, access=mmap.ACCESS_READ)
+        self.seq = 0
+
+    def write(self, d: dict):
+        b = json.dumps(d).encode()[:HB_SIZE - 16]
+        self.seq += 1
+        struct.pack_into("<Q", self.m, 0, self.seq)
+        struct.pack_into("<I", self.m, 8, len(b))
+        self.m[12:12 + len(b)] = b
+        self.seq += 1
+        struct.pack_into("<Q", self.m, 0, self.seq)
+
+    def read(self):
+        for _ in range(20):
+            s1 = struct.unpack_from("<Q", self.m, 0)[0]
+            if s1 & 1:
+                time.sleep(0.001)
+                continue
+            n = struct.unpack_from("<I", self.m, 8)[0]
+            b = bytes(self.m[12:12 + min(n, HB_SIZE - 16)])
+            if struct.unpack_from("<Q", self.m, 0)[0] == s1:
+                try:
+                    return s1, (json.loads(b) if n else {})
+                except ValueError:
+                    return s1, {}
+        return None, {}
+
+    def close(self):
+        try:
+            self.m.close()
+            self.f.close()
+        except (OSError, ValueError):
+            pass
+
+
+# ---------------------------------------------------------------------------------------------- laser off
 def _send_kill(write):
     write(b"!")
     time.sleep(0.45)
@@ -100,42 +249,117 @@ def laser_off(ep, why, deadline_s=20.0) -> bool:
     return False
 
 
-def main():
-    state = {"job": False, "ep": None, "last": time.monotonic(), "eof": False, "bye": False, "acted": False}
-
-    def reader():
-        for raw in sys.stdin.buffer:
+def act(run, ep, why) -> None:
+    """Switch the laser off for this incident — unless the partner already is. Take over if it died midway."""
+    claim = os.path.join(run, "action.lock")
+    end = time.monotonic() + 30.0
+    while time.monotonic() < end:
+        try:
+            fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, json.dumps({"pid": os.getpid(), "done": False}).encode())
+            os.close(fd)
+            laser_off(ep, why)
+            with open(claim + ".tmp", "w") as f:
+                json.dump({"pid": os.getpid(), "done": True}, f)
+            os.replace(claim + ".tmp", claim)
+            return
+        except FileExistsError:
             try:
-                m = json.loads(raw.decode("utf-8", "replace"))
-            except ValueError:
+                c = json.load(open(claim))
+            except (OSError, ValueError):
+                time.sleep(0.05)
                 continue
-            if m.get("bye"):
-                state["bye"] = True
+            if c.get("done"):
+                log("the partner watchdog already switched the laser off")
                 return
-            state["last"] = time.monotonic()
-            state["job"] = bool(m.get("job"))
-            if m.get("ep"):
-                state["ep"] = m["ep"]
-            if not state["job"]:
-                state["acted"] = False
-        state["eof"] = True
+            if not pid_alive(c.get("pid", 0)):
+                log("the partner watchdog died while switching the laser off — taking over")
+                try:
+                    os.remove(claim)
+                except OSError:
+                    pass
+                continue
+            time.sleep(0.2)
+        except OSError as e:
+            log(f"claim failed ({e}) — acting anyway")
+            laser_off(ep, why)
+            return
 
-    threading.Thread(target=reader, daemon=True).start()
-    log(f"watchdog up for Edge Burn pid {sys.argv[1] if len(sys.argv) > 1 else '?'}")
+
+# ---------------------------------------------------------------------------------------------- main loop
+def main():
+    global ROLE
+    a = sys.argv
+    run = a[a.index("--run") + 1]
+    app_pid = int(a[a.index("--app-pid") + 1])
+    ROLE = a[a.index("--role") + 1]
+    partner = "B" if ROLE == "A" else "A"
+    me = os.getpid()
+    reg = os.path.join(run, f"wd-{ROLE}.json")
+    try:
+        other = json.load(open(reg)).get("pid", 0)
+        if other != me and pid_alive(other):
+            return                                                          # this role is already covered
+    except (OSError, ValueError):
+        pass
+    with open(reg + ".tmp", "w") as f:
+        json.dump({"pid": me}, f)
+    os.replace(reg + ".tmp", reg)
+    try:
+        os.remove(os.path.join(run, f"spawn-{ROLE}.lock"))
+    except OSError:
+        pass
+    app = AppWatch(app_pid)
+    hb = None
+    for _ in range(100):
+        try:
+            hb = Heartbeat(os.path.join(run, "hb.bin"), write=False)
+            break
+        except (OSError, ValueError):
+            time.sleep(0.05)
+    if hb is None:
+        log("no heartbeat file — exiting")
+        return
+    log(f"watchdog {ROLE} up for Edge Burn pid {app_pid} (pid {me})")
+    job, ep, acted = False, None, False
+    last_seq, last_change = None, time.monotonic()
+    next_check = 0.0
     while True:
-        time.sleep(0.1)
-        if state["bye"]:
+        time.sleep(0.05)
+        now = time.monotonic()
+        seq, d = hb.read()
+        if d.get("bye"):
             log("Edge Burn closed normally")
             return
-        if state["eof"]:
-            if state["job"] and state["ep"] and not state["acted"]:
-                laser_off(state["ep"], "Edge Burn closed or crashed during a job")
+        if not app.alive():
+            if job and ep and not acted:
+                act(run, ep, "Edge Burn closed or crashed during a job")
             else:
-                log("Edge Burn gone (no job running)")
+                log("Edge Burn gone" + (" (the laser was already switched off)" if acted else " (no job running)"))
             return
-        if state["job"] and state["ep"] and not state["acted"] and time.monotonic() - state["last"] > HANG_S:
-            state["acted"] = True
-            laser_off(state["ep"], f"Edge Burn stopped responding for {HANG_S:.0f} s during a job")
+        if seq is not None and seq != last_seq:
+            last_seq, last_change = seq, now
+            job = bool(d.get("job"))
+            ep = d.get("ep") or ep
+            if not job:
+                acted = False
+        elif job and ep and not acted and now - last_change > HANG_S:
+            acted = True
+            act(run, ep, f"Edge Burn stopped responding for {HANG_S:.0f} s during a job")
+        if now >= next_check:                                               # twice a second
+            next_check = now + 0.5
+            try:
+                if json.load(open(reg)).get("pid") != me:
+                    log("another watchdog took this role — exiting")
+                    return
+            except (OSError, ValueError):
+                pass
+            try:
+                p = json.load(open(os.path.join(run, f"wd-{partner}.json"))).get("pid", 0)
+            except (OSError, ValueError):
+                p = 0
+            if not pid_alive(p) and spawn(run, app_pid, partner):
+                log(f"watchdog {partner} was gone — started a new one")
 
 
 if __name__ == "__main__":
