@@ -85,8 +85,9 @@ If the software fails mid-job, watchdogs stop the laser. Every row is tested on 
 | Failure | What stops the laser | Laser dark after (simulated) |
 |---|---|---|
 | Edge Burn freezes | a watchdog thread writes feed hold, reset and M5 straight to the connection after 2 s; meanwhile the controller runs out of queued moves | < 0.5 s |
-| Edge Burn freezes completely (every thread) | the watchdog process after 4 s; the controller runs out of queued moves first; on waking, Edge Burn stops the job before streaming on | < 0.5 s |
-| Edge Burn crashes or is killed | a separate watchdog process connects and sends the same (restarted by Edge Burn if it dies itself) | ~0.2 s |
+| Edge Burn freezes completely (every thread) | the watchdog processes after 4 s; the controller runs out of queued moves first; on waking, Edge Burn stops the job before streaming on | < 0.5 s |
+| Edge Burn crashes or is killed | a pair of watchdog processes that also restart each other: one connects and sends the same | ~0.2 s |
+| The laser was off for more than 5 s (hold, cooling, machine stop, stall) | arming lapses; continuing needs the prompt; a long hold is flushed so even the machine's resume button can't restart it; the streamer refuses burn moves unless armed | — |
 | Unhandled error, closing, disconnecting, Windows shutdown | feed hold, reset and M5 written straight to the link on the way out | immediately |
 | Laser reported on with no job running | idle monitor sends M5 | < 2 s |
 | PC dies outright (power, blue screen) | the machine itself: GRBL laser mode with M4 goes dark when the head stops, and the controller is never more than ~3 s ahead (burn moves are split into ≤ 1 s pieces) | ~3 s |
@@ -259,7 +260,7 @@ prompt (the default; if you aren't there it waits, and RESUME continues) or carr
 ---
 
 ## Install
-1. Download **`EdgeBurnSetup-1.6.1.exe`** from the [Releases](../../releases) page, or
+1. Download **`EdgeBurnSetup-1.7.0.exe`** from the [Releases](../../releases) page, or
    [build it yourself](#building-from-source).
 2. Run it. It's a single file that installs everything, including its own runtime, so no Python is needed.
    - The default folder is `C:\Program Files\Edge Burn`; you can pick another.
@@ -460,13 +461,13 @@ While it's on, numpad keys never type into text fields. It works with NumLock on
 ## Testing
 Everything below runs headless; no laser is needed. **`python sim/system_test.py --bench`** runs all of it and writes
 [SYSTEM_TEST.md](SYSTEM_TEST.md); the latest reports are [CRASH_MATRIX.md](CRASH_MATRIX.md) (the app crashed, killed
-and frozen mid-cut in 25 ways), [STRESS_TEST.md](STRESS_TEST.md) (huge and hostile files) and
+and frozen mid-cut in 28 ways), [STRESS_TEST.md](STRESS_TEST.md) (huge and hostile files) and
 [BENCHMARK.md](BENCHMARK.md) (speed of every stage).
 
 | Command | What it covers |
 |---|---|
 | `python sim/system_test.py` | everything below in one go, with a summary report (`--bench` adds the benchmark) |
-| `python sim/crash_matrix_test.py` | the real app, mid-cut on the simulated laser, crashed / killed / frozen / closed in 25 ways over WiFi and USB: how long the laser kept burning and which safety layer stopped it → [CRASH_MATRIX.md](CRASH_MATRIX.md) |
+| `python sim/crash_matrix_test.py` | the real app, mid-cut on the simulated laser, crashed / killed / frozen / closed in 28 ways over WiFi and USB: how long the laser kept burning and which safety layer stopped it → [CRASH_MATRIX.md](CRASH_MATRIX.md) |
 | `python sim/stress_svg_test.py` | huge and hostile files (200,000 paths, 5 million points, 3,000 nested groups, entity bombs …) in the Files tab, the editor and during a job → [STRESS_TEST.md](STRESS_TEST.md) |
 | `python sim/benchmark.py` | import / order / G-code speed, streaming line rates over USB and WiFi, canvas frame times → [BENCHMARK.md](BENCHMARK.md) |
 | `python sim/order_equiv_test.py` | the fast auto order and kerf code give exactly the original results |

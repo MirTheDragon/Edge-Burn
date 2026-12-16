@@ -33,9 +33,14 @@ covers everything from opening a file to a checked, previewed job.
   preview in the current theme's colours. Subfolders appear as chips.
 - **Quick Access:** ★ pinned folders and ◷ the 8 most recent. Right-click to unpin or remove.
 - Right-click a card: *Open*, *Add to current job*, *Show in Explorer*, *Delete* (always asks first).
-- Previews are made one at a time in the background. Files over 500,000 points show *too big to preview* (they
-  still open if they're under the size limit above); files over the limit show *too big to open*.
-- While the laser may be on, new previews wait and the card says *preview after the job*.
+- Previews are made by a separate, low-priority **preview process**, one file at a time, **smallest first**, and
+  saved as small pictures. The window only shows those pictures, so browsing a folder of huge files never slows
+  it down, even mid-job. Files over 500,000 points show *too big to preview* (they still open if they're under the
+  size limit above); files over the limit show *too big to open*.
+- When a file changes, its old card stays up with an *updating…* label until the new one is ready.
+- Cards are kept only for **folders you open**, in a cache folder of their own. They are temporary: a folder's cards
+  are deleted once you've used Edge Burn on **10 different days** without opening that folder (many starts on one
+  day count once; days you don't use Edge Burn don't count). `preview_keep_days` in `app.json` changes the 10.
 
 ### Saving
 | Command | What it does |

@@ -42,7 +42,21 @@ Being armed ends, and the next laser-on needs the prompt again, when:
 - you press **HOLD**;
 - the connection closes;
 - you send `M5` yourself;
-- an auto-cooling break starts (in *ask* mode).
+- an auto-cooling break starts (in *ask* mode);
+- **the laser has been unable to burn for more than 5 s**, for any reason: held, a cooling break (even in
+  *automatic* mode), the machine stopped on its own (door switch, hold button), the link stalled, or the head
+  standing still after a console command. Continuing then always needs the prompt again.
+
+### The laser never comes back on by itself
+Edge Burn treats the laser as deadly, so it never restarts after a pause without you confirming:
+- **The 5 s rule** above. `rearm_after_s` in `app.json` can make it shorter, never longer.
+- **A job held for more than 5 s is stopped for good**: the controller's queue is flushed (feed hold, then reset at
+  standstill), so not even the machine's own resume button can restart it. It stays resumable from exactly where it
+  stopped, after the prompt.
+- **The streamer checks too.** Before every line that can fire, it checks the laser is armed. If the arming has
+  lapsed by any path, the job pauses as an interruption instead of firing.
+- After a freeze, Edge Burn stops the job before it streams anything more (see the table below).
+`sim/rearm_test.py` tests every one of these against the simulated laser, measuring every burned segment.
 
 ### What the prompt guards
 Every line goes through one choke point before it reaches the laser:
@@ -58,9 +72,9 @@ Every line goes through one choke point before it reaches the laser:
 | What fails | Who notices | What happens | Time until dark (simulated) |
 |---|---|---|---|
 | Edge Burn's window **freezes** (busy, deadlocked) | a **watchdog thread** inside Edge Burn, fed a heartbeat every 0.1 s by the window | after 2 s without a heartbeat during a job, it writes directly to the open connection: feed hold `!`, wait 0.45 s, reset `Ctrl-X`, wait 0.35 s, `M5` | about 2 s |
-| Edge Burn **crashes** or is **killed** | a **separate watchdog process** started with Edge Burn, fed heartbeats through a pipe | if the pipe closes during a job, or the heartbeat stops for 4 s, it opens its own connection to the laser (USB or WiFi) and sends the same stop sequence, retrying for up to 20 s | about 0.2 s |
-| Edge Burn **freezes completely** (every thread stops, or it hangs inside native code) | the watchdog process | the heartbeat stops: after 4 s it sends the stop sequence. Over USB it can only do that once the frozen app lets go of the port (Windows locks COM ports to one program), so here the machine side below ends burning, and Edge Burn's own watchdog thread stops the job the moment the app wakes up | under 5 s |
-| The **watchdog process** itself is killed or crashes | Edge Burn | starts a new one within a second and tells it about the running job | — |
+| Edge Burn **crashes** or is **killed** | a **pair of watchdog processes** (A and B) started with Edge Burn, reading a heartbeat Edge Burn writes into a small shared file | when Edge Burn's process ends during a job, or the heartbeat stops for 4 s, the first of the two opens its own connection to the laser (USB or WiFi) and sends the same stop sequence, retrying for up to 20 s; the other takes over if that one dies midway | about 0.2 s |
+| Edge Burn **freezes completely** (every thread stops, or it hangs inside native code) | the watchdog pair | the heartbeat stops: after 4 s they send the stop sequence. Over USB that only works once the frozen app lets go of the port (Windows locks COM ports to one program), so there the machine side below ends burning, and Edge Burn stops the job the moment it wakes up | under 5 s |
+| A **watchdog process** is killed or crashes | its partner, and Edge Burn | the partner starts a new one within half a second, even while Edge Burn is frozen; Edge Burn does too (from its window and from its watchdog thread). The new one reads the running job from the shared heartbeat | — |
 | An **unhandled error** in Edge Burn during a job | the error handler | sends the stop sequence before showing the error | immediately |
 | Windows **shuts down / logs off** | the app's session-end hook | laser off before Windows ends the process | immediately |
 | The laser reports it's **on with no job running** | the idle monitor (reads the `A:S`/`A:C` field of GRBL's status) | sends `M5` and tells you | under 2 s |
@@ -72,11 +86,12 @@ The last line is why `$32=1` matters. With laser mode off, a job cut short leave
 until the controller is reset.
 
 Every row is tested on every update by the **crash matrix** (`sim/crash_matrix_test.py`): the real Edge Burn is
-crashed, killed, frozen and closed mid-cut on the simulated laser in 25 ways, over WiFi and USB, and the simulated
-controller measures how long the laser kept burning. Latest results: [CRASH_MATRIX.md](../CRASH_MATRIX.md).
+crashed, killed, frozen and closed mid-cut on the simulated laser in 28 ways, over WiFi and USB, including
+killing the watchdogs, and the simulated controller measures how long the laser kept burning. Latest results:
+[CRASH_MATRIX.md](../CRASH_MATRIX.md).
 
-The watchdog process writes everything it does to `%USERPROFILE%\.edge_burn\watchdog.log`. The setting
-`watchdog_process` in `app.json` can switch it off for debugging. Leave it on.
+The watchdogs write everything they do to `%USERPROFILE%\.edge_burn\watchdog.log` (each line marked `[A]` or `[B]`).
+The setting `watchdog_process` in `app.json` can switch them off for debugging. Leave it on.
 
 ---
 
@@ -100,7 +115,8 @@ A window that freezes for 2 s makes the watchdog stop the job, so while the lase
 that could freeze it:
 - **Opening or adding a file waits** until the job has finished (you get a message saying so). Importing a large
   file can take many seconds.
-- **File-card previews pause** ("preview after the job") and are made once the laser is off.
+- **File-card previews** are made by a separate low-priority process, so they can't freeze the window or delay the
+  streamer; they keep coming during a job.
 - **Edits don't recompile** the job until it has finished: the running job keeps its own G-code and progress view.
 - **Big designs draw batched**: from 400 shapes (or 60,000 points) the canvas draws them as one cached picture, so the moving laser
   head costs the same with 50,000 shapes as with 50.

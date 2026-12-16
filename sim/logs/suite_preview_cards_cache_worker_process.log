@@ -1,0 +1,16 @@
+PASS visited folders get a cache folder each
+PASS many starts on one day count as one work day
+PASS after 9 more work days without opening it, a folder's cards are still there
+PASS …the 10th work day without it deletes them (days off don't count)
+PASS a folder opened more recently keeps its cards
+PASS a changed file gets a new card key
+PASS …and its old card is found to show (dated) meanwhile
+PASS once the new card exists, older versions are removed
+PASS cards of files no longer in the folder go when it is opened
+PASS all four requests answered  (['broken.svg', 'small.svg', 'mid.svg', 'big.svg'])
+PASS smallest file first  (['broken.svg', 'small.svg', 'mid.svg', 'big.svg'] (by size: ['broken.svg', 'small.svg', 'mid.svg', 'big.svg']))
+PASS cards are PNG files
+PASS a broken file is reported, not fatal  (ValueError: not a valid SVG: unclosed token: line 1, column 5)
+PASS the worker is a separate process
+
+14 checks passed

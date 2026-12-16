@@ -3,6 +3,26 @@
 All versions so far are tested against the simulated laser; none has yet been run on a real machine. From v1.6.1 the
 installer file carries the version (`EdgeBurnSetup-1.6.1.exe`); before that it was always `EdgeBurnSetup-1.0.0.exe`.
 
+## v1.7.0 – 2026-12-16
+- **The laser never comes back on by itself.** Once it has been unable to burn for more than 5 s (held, a cooling
+  break even in *automatic* mode, the machine stopped on its own, a stalled link, the head standing still after a
+  console command), continuing needs the goggles prompt again. A job held longer than that is stopped for good: the
+  controller's queue is flushed, so not even the machine's own resume button can restart it, and it stays
+  resumable. The streamer itself now refuses to send any line that can fire unless the laser is armed.
+  `rearm_after_s` in `app.json` can only make the 5 s shorter. Tested in `sim/rearm_test.py`.
+- **Watchdog pair.** Two watchdog processes watch Edge Burn and each other, through a heartbeat in a small shared
+  file. If one dies, its partner starts a new one within half a second, even while Edge Burn is frozen. Edge Burn
+  restarts them too, from its window and from its watchdog thread. Only one acts on an incident, and the other takes
+  over if that one dies midway. The crash matrix has 3 new cases (28 in all).
+- **Preview cards come from their own process.** A low-priority worker process renders each card once into a small
+  picture, smallest file first. The window only shows the pictures, so huge files can't freeze it, and previews
+  keep coming during a job. A changed file keeps its old card, marked *updating…*, until the new one is ready.
+- **Preview cache per visited folder.** Cards are kept only for folders you open. A folder's cards are deleted once
+  Edge Burn was used on 10 different days without opening it (many starts on one day count once; days off don't
+  count). `preview_keep_days` in `app.json`.
+- Fixed: preview colours in the Studio theme (the worker now uses the window's theme), and the system test now
+  reads the UI test's fresh report.
+
 ## v1.6.1 – 2026-12-15
 Found by the new system test, crash matrix and huge-file stress test:
 - **Watchdog false trips fixed.** A big file's preview card, or a design with thousands of shapes on the canvas,

@@ -31,7 +31,7 @@ from .transport import endpoint_label
 from .dialogs import PresetDialog, GrblSettingsDialog, AppSettingsDialog, ProfilesDialog, FaultDialog, AlignDialog
 from .numpad import NumpadJog
 
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 
 
 class ShapeTree(QTreeWidget):
@@ -65,6 +65,11 @@ class MainWindow(QMainWindow):
         # is busy, every Qt call the UI thread makes can wait that long to get it back. 1 ms keeps the window,
         # the streamer and the watchdog heartbeat responsive.
         _sys.setswitchinterval(0.001)
+        # The importer accepts groups nested up to MAX_DEPTH deep, so every tree walk in the app (layers, colours,
+        # visibility) must cope with that too. Python 3.12+ guards the C stack separately, so this only allows
+        # deeper pure-Python recursion.
+        from .svg_import import MAX_DEPTH
+        _sys.setrecursionlimit(max(_sys.getrecursionlimit(), 3 * MAX_DEPTH + 2000))
         self.setWindowTitle(f"Edge Burn v{VERSION}")
         self.resize(1440, 900)
         self.cfg = load_app()

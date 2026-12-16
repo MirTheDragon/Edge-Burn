@@ -30,3 +30,4 @@ This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support raise()
 This plugin does not support raise()
+QProcess: Destroyed while process ("/usr/local/bin/python3") is still running.

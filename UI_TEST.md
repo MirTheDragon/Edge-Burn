@@ -13,7 +13,7 @@
 | 7 | bottom-right part is cut first | PASS | first shape bbox (249.00013446, 19.000010259999982) |
 | 8 | inner-before-outer held after re-order | PASS |  |
 | 9 | preview bar slid in | PASS |  |
-| 10 | 5× preview advances the head | PASS | t=14.1s of 629s |
+| 10 | 5× preview advances the head | PASS | t=14.1s of 632s |
 | 11 | preview follows the cut order exactly | PASS | 48 shapes |
 | 12 | speed 10× selected | PASS |  |
 | 13 | scrubbing backwards rebuilds the burn path | PASS |  |
@@ -21,10 +21,10 @@
 | 15 | Esc closes preview, bar slides away | PASS |  |
 | 16 | left panel slides closed | PASS |  |
 | 17 | layers panel slides closed | PASS |  |
-| 18 | canvas takes the freed space | PASS | canvas 1654 px |
+| 18 | canvas takes the freed space | PASS | canvas 1640 px |
 | 19 | panels restored to full width | PASS |  |
 | 20 | DRO stays in the canvas corner | PASS |  |
-| 21 | dragging moves the shape | PASS | dx=25.2 mm |
+| 21 | dragging moves the shape | PASS | dx=25.7 mm |
 | 22 | explorer card shows unsaved | PASS |  |
 | 23 | save button names the next file | PASS | Save as panels2.svg |
 | 24 | asked before discarding changes | PASS |  |
@@ -59,13 +59,13 @@
 
 | animation | frames | median | 95th pct | max |
 |---|---|---|---|---|
-| preview 5× frame | 74 | 9.6 | 13.9 | 16.5 |
-| preview 10× frame | 79 | 7.9 | 10.8 | 28.3 |
-| left panel slide | 6 | 15.8 | 25.7 | 26.8 |
-| right panel slide | 6 | 16.9 | 26.1 | 26.7 |
-| both panels slide in | 5 | 22.0 | 27.7 | 34.2 |
-| left panel slide (real speed) | 42 | 9.4 | 15.8 | 18.1 |
-| layers panel slide (real speed) | 44 | 7.5 | 13.7 | 15.1 |
-| explorer scroll | 38 | 1.5 | 2.3 | 2.5 |
+| preview 5× frame | 73 | 11.7 | 14.3 | 16.3 |
+| preview 10× frame | 79 | 12.8 | 14.8 | 17.6 |
+| left panel slide | 6 | 13.7 | 20.5 | 20.9 |
+| right panel slide | 7 | 16.6 | 20.1 | 21.1 |
+| both panels slide in | 5 | 23.9 | 24.1 | 24.4 |
+| left panel slide (real speed) | 57 | 5.5 | 15.0 | 15.4 |
+| layers panel slide (real speed) | 48 | 9.9 | 13.2 | 15.2 |
+| explorer scroll | 38 | 2.4 | 3.4 | 4.1 |
 
 A frame budget of 16.7 ms is 60 fps. These numbers come from software rendering in a headless test VM (no GPU), so a Windows desktop will normally be faster.

@@ -30,8 +30,11 @@ memory; expect opening such files to take minutes.
 **"Opening a file waits until the job has finished"** — on purpose: loading a big file can freeze the window, and a
 frozen window makes the watchdog stop the cut. Open it after the job, or stop the job first.
 
-**File cards say "preview after the job" / "too big to preview"** — previews pause while the laser may be on, and
-files over 500,000 points get no preview (they still open if under the size limit).
+**File cards say "too big to preview" / "updating…"** — files over 500,000 points get no preview (they still open
+if under the size limit). *updating…* means the file changed and the new card is being made.
+
+**"the laser isn't armed any more … confirm with the goggles prompt"** — the laser was unable to burn for more than
+5 s (held, a cooling break, the machine stopped, the link stalled), so continuing needs the prompt. Press RESUME.
 
 | Problem | Try |
 |---|---|

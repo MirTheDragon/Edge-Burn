@@ -31,7 +31,7 @@ PASS left panel slides closed
 
 == …and the layers panel
 PASS layers panel slides closed
-PASS canvas takes the freed space  (canvas 1641 px)
+PASS canvas takes the freed space  (canvas 1640 px)
 
 == Bring both panels back (keyboard Ctrl+[ and Ctrl+])
 PASS panels restored to full width
@@ -104,19 +104,18 @@ PASS layers panel slide is smooth  (16 frames in 240 ms)
 == Explorer scroll + thumbnails for the whole folder
 | animation | frames | median | 95th pct | max |
 |---|---|---|---|---|
-| preview 5× frame | 74 | 9.5 | 14.0 | 15.9 |
-| preview 10× frame | 79 | 10.9 | 16.7 | 20.2 |
-| left panel slide | 7 | 18.4 | 20.0 | 22.2 |
-| right panel slide | 7 | 14.4 | 18.9 | 28.5 |
-| both panels slide in | 5 | 18.9 | 22.9 | 24.0 |
-| left panel slide (real speed) | 44 | 11.5 | 14.3 | 15.9 |
-| layers panel slide (real speed) | 31 | 10.7 | 11.3 | 11.5 |
-| explorer scroll | 38 | 2.1 | 3.0 | 3.8 |
+| preview 5× frame | 73 | 11.7 | 14.3 | 16.3 |
+| preview 10× frame | 79 | 12.8 | 14.8 | 17.6 |
+| left panel slide | 6 | 13.7 | 20.5 | 20.9 |
+| right panel slide | 7 | 16.6 | 20.1 | 21.1 |
+| both panels slide in | 5 | 23.9 | 24.1 | 24.4 |
+| left panel slide (real speed) | 57 | 5.5 | 15.0 | 15.4 |
+| layers panel slide (real speed) | 48 | 9.9 | 13.2 | 15.2 |
+| explorer scroll | 38 | 2.4 | 3.4 | 4.1 |
 
 A frame budget of 16.7 ms is 60 fps. These numbers come from software rendering in a headless test VM (no GPU), so a Windows desktop will normally be faster.
-video: /home/claude/edge-burn/ui_test_out/ui_test.mp4 frames: 835
-eSizeHints()
-This plugin does not support propagateSizeHints()
+video: /home/claude/edge-burn/ui_test_out/ui_test.mp4 frames: 836
+ not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
@@ -175,4 +174,4 @@ This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
-This plugin does not support propagateSizeHints()
+QProcess: Destroyed while process ("/usr/local/bin/python3") is still running.

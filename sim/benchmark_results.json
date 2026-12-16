@@ -1,60 +1,60 @@
 {
  "startup": {
-  "window_ready_s": 0.85,
+  "window_ready_s": 1.04,
   "memory_mb": 115
  },
  "pipeline": [
   {
    "shapes": 100,
    "points": 1696,
-   "import_s": 0.018,
+   "import_s": 0.031,
    "repair_s": 0.003,
    "order_s": 0.002,
-   "gcode_s": 0.007,
-   "gcode_kerf_s": 0.019,
-   "gcode_fill10pct_s": 0.02,
-   "program_s": 0.004,
+   "gcode_s": 0.008,
+   "gcode_kerf_s": 0.028,
+   "gcode_fill10pct_s": 0.026,
+   "program_s": 0.006,
    "lines": 1775,
-   "lines_per_s": 262529
+   "lines_per_s": 210352
   },
   {
    "shapes": 1000,
    "points": 18224,
-   "import_s": 0.191,
-   "repair_s": 0.022,
-   "order_s": 0.006,
-   "gcode_s": 0.055,
-   "gcode_kerf_s": 0.164,
-   "gcode_fill10pct_s": 0.15,
-   "program_s": 0.038,
+   "import_s": 0.304,
+   "repair_s": 0.035,
+   "order_s": 0.012,
+   "gcode_s": 0.098,
+   "gcode_kerf_s": 0.296,
+   "gcode_fill10pct_s": 0.27,
+   "program_s": 0.06,
    "lines": 18935,
-   "lines_per_s": 346799
+   "lines_per_s": 194039
   },
   {
    "shapes": 10000,
    "points": 181630,
-   "import_s": 2.031,
-   "repair_s": 0.271,
-   "order_s": 0.094,
-   "gcode_s": 0.658,
-   "gcode_kerf_s": 1.885,
-   "gcode_fill10pct_s": 2.29,
-   "program_s": 0.379,
+   "import_s": 2.527,
+   "repair_s": 0.561,
+   "order_s": 0.178,
+   "gcode_s": 1.065,
+   "gcode_kerf_s": 2.623,
+   "gcode_fill10pct_s": 2.965,
+   "program_s": 0.475,
    "lines": 188623,
-   "lines_per_s": 286510
+   "lines_per_s": 177049
   }
  ],
  "curves": {
   "segments": 2000,
   "points": 233898,
-  "flatten_s": 0.898,
-  "points_per_s": 260416,
-  "eval_speedup_vs_svgelements": 25.6
+  "flatten_s": 1.095,
+  "points_per_s": 213602,
+  "eval_speedup_vs_svgelements": 53.9
  },
  "gcode_import": {
   "lines": 300000,
-  "seconds": 2.28,
-  "lines_per_s": 131414
+  "seconds": 2.63,
+  "lines_per_s": 114156
  },
  "streaming": [
   {
@@ -66,8 +66,8 @@
    "achieved_lines_per_s": 430,
    "speed_pct": 93,
    "starved_s": 0,
-   "sim_wall_s": 0.13,
-   "cpu_s": 0.13
+   "sim_wall_s": 0.14,
+   "cpu_s": 0.14
   },
   {
    "link": "usb",
@@ -78,8 +78,8 @@
    "achieved_lines_per_s": 215,
    "speed_pct": 93,
    "starved_s": 0,
-   "sim_wall_s": 0.08,
-   "cpu_s": 0.08
+   "sim_wall_s": 0.1,
+   "cpu_s": 0.1
   },
   {
    "link": "usb",
@@ -90,8 +90,8 @@
    "achieved_lines_per_s": 86,
    "speed_pct": 93,
    "starved_s": 0,
-   "sim_wall_s": 0.05,
-   "cpu_s": 0.05
+   "sim_wall_s": 0.07,
+   "cpu_s": 0.07
   },
   {
    "link": "usb",
@@ -102,8 +102,8 @@
    "achieved_lines_per_s": 22,
    "speed_pct": 93,
    "starved_s": 0,
-   "sim_wall_s": 0.03,
-   "cpu_s": 0.03
+   "sim_wall_s": 0.04,
+   "cpu_s": 0.04
   },
   {
    "link": "usb",
@@ -114,8 +114,8 @@
    "achieved_lines_per_s": 694,
    "speed_pct": 36,
    "starved_s": 21.99,
-   "sim_wall_s": 0.49,
-   "cpu_s": 0.48
+   "sim_wall_s": 0.5,
+   "cpu_s": 0.49
   },
   {
    "link": "usb",
@@ -138,8 +138,8 @@
    "achieved_lines_per_s": 352,
    "speed_pct": 91,
    "starved_s": 0,
-   "sim_wall_s": 0.12,
-   "cpu_s": 0.12
+   "sim_wall_s": 0.11,
+   "cpu_s": 0.11
   },
   {
    "link": "usb",
@@ -150,8 +150,8 @@
    "achieved_lines_per_s": 88,
    "speed_pct": 92,
    "starved_s": 0,
-   "sim_wall_s": 0.04,
-   "cpu_s": 0.04
+   "sim_wall_s": 0.05,
+   "cpu_s": 0.05
   },
   {
    "link": "wifi",
@@ -162,8 +162,8 @@
    "achieved_lines_per_s": 131,
    "speed_pct": 28,
    "starved_s": 23.89,
-   "sim_wall_s": 0.1,
-   "cpu_s": 0.1
+   "sim_wall_s": 0.14,
+   "cpu_s": 0.13
   },
   {
    "link": "wifi",
@@ -174,8 +174,8 @@
    "achieved_lines_per_s": 133,
    "speed_pct": 57,
    "starved_s": 6.4,
-   "sim_wall_s": 0.05,
-   "cpu_s": 0.05
+   "sim_wall_s": 0.08,
+   "cpu_s": 0.07
   },
   {
    "link": "wifi",
@@ -186,8 +186,8 @@
    "achieved_lines_per_s": 85,
    "speed_pct": 92,
    "starved_s": 0,
-   "sim_wall_s": 0.04,
-   "cpu_s": 0.04
+   "sim_wall_s": 0.05,
+   "cpu_s": 0.05
   },
   {
    "link": "wifi",
@@ -198,8 +198,8 @@
    "achieved_lines_per_s": 21,
    "speed_pct": 92,
    "starved_s": 0,
-   "sim_wall_s": 0.02,
-   "cpu_s": 0.02
+   "sim_wall_s": 0.03,
+   "cpu_s": 0.03
   },
   {
    "link": "wifi",
@@ -210,8 +210,8 @@
    "achieved_lines_per_s": 132,
    "speed_pct": 7,
    "starved_s": 118.65,
-   "sim_wall_s": 0.52,
-   "cpu_s": 0.51
+   "sim_wall_s": 0.55,
+   "cpu_s": 0.54
   },
   {
    "link": "wifi",
@@ -222,8 +222,8 @@
    "achieved_lines_per_s": 137,
    "speed_pct": 14,
    "starved_s": 53.61,
-   "sim_wall_s": 0.24,
-   "cpu_s": 0.24
+   "sim_wall_s": 0.27,
+   "cpu_s": 0.26
   },
   {
    "link": "wifi",
@@ -234,8 +234,8 @@
    "achieved_lines_per_s": 130,
    "speed_pct": 34,
    "starved_s": 16.56,
-   "sim_wall_s": 0.1,
-   "cpu_s": 0.1
+   "sim_wall_s": 0.13,
+   "cpu_s": 0.13
   },
   {
    "link": "wifi",
@@ -246,50 +246,50 @@
    "achieved_lines_per_s": 88,
    "speed_pct": 92,
    "starved_s": 0,
-   "sim_wall_s": 0.04,
-   "cpu_s": 0.04
+   "sim_wall_s": 0.06,
+   "cpu_s": 0.06
   }
  ],
  "streamer_cpu": {
   "lines": 100000,
   "seconds": 0.1,
-  "max_lines_per_s": 974413,
+  "max_lines_per_s": 959816,
   "us_per_line": 1.0
  },
  "canvas": [
   {
    "shapes": 300,
-   "load_s": 0.015,
-   "head_move_frame_s": 0.0118,
-   "zoom_frame_s": 0.009,
-   "preview_frame_s": 0.0073,
+   "load_s": 0.014,
+   "head_move_frame_s": 0.0143,
+   "zoom_frame_s": 0.01,
+   "preview_frame_s": 0.0083,
    "batched": false
   },
   {
    "shapes": 2000,
-   "load_s": 0.174,
-   "head_move_frame_s": 0.0027,
+   "load_s": 0.178,
+   "head_move_frame_s": 0.0032,
    "zoom_frame_s": 0.014,
-   "preview_frame_s": 0.0092,
+   "preview_frame_s": 0.0109,
    "batched": true
   },
   {
    "shapes": 10000,
-   "load_s": 0.915,
-   "head_move_frame_s": 0.0056,
-   "zoom_frame_s": 0.043,
-   "preview_frame_s": 0.0106,
+   "load_s": 1.032,
+   "head_move_frame_s": 0.0067,
+   "zoom_frame_s": 0.047,
+   "preview_frame_s": 0.0125,
    "batched": true
   },
   {
    "shapes": 50000,
-   "load_s": 4.747,
-   "head_move_frame_s": 0.023,
-   "zoom_frame_s": 0.147,
-   "preview_frame_s": 0.0199,
+   "load_s": 5.859,
+   "head_move_frame_s": 0.0402,
+   "zoom_frame_s": 0.167,
+   "preview_frame_s": 0.021,
    "batched": true
   }
  ],
- "total_s": 26.5,
- "peak_mb": 623
+ "total_s": 33.0,
+ "peak_mb": 620
 }

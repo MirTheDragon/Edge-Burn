@@ -5,7 +5,7 @@ ManifestDPIAware true
 
 !define APP      "Edge Burn"
 !define COMPANY  "Edge Kinetica"
-!define VERSION  "1.6.1"
+!define VERSION  "1.7.0"
 !define URL      "https://edgekinetica.com"
 !define REGUNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\EdgeKinetica.EdgeBurn"
 !define REGAPP   "Software\Edge Kinetica\Edge Burn"
@@ -27,7 +27,7 @@ SetCompressorDictSize 64
 BrandingText "${APP} by ${COMPANY}  ·  edgekinetica.com"
 ShowInstDetails nevershow     ; the loading bar and the avatar fill the installing page
 
-VIProductVersion "1.6.1.0"
+VIProductVersion "1.7.0.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "CompanyName" "${COMPANY}"
 VIAddVersionKey "FileDescription" "${APP} installer"

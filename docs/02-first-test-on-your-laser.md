@@ -18,7 +18,7 @@ Work through the stages in order. Each one ends with what you should see. If som
 - [ ] **Fire safety:** a fire extinguisher or a fire blanket within reach. Never leave the machine while it runs.
 - [ ] **A way to cut power:** know where the laser's power switch or plug is, and be able to reach it.
 - [ ] **Focus** the laser on the scrap as the manufacturer describes.
-- [ ] Install the latest **`EdgeBurnSetup-1.6.1.exe`**. Close LaserGRBL, LightBurn and the laser's own app: an ESP32
+- [ ] Install the latest **`EdgeBurnSetup-1.7.0.exe`**. Close LaserGRBL, LightBurn and the laser's own app: an ESP32
       board accepts only one client at a time.
 
 ## Stage 1 – Connect, nothing moves
@@ -95,7 +95,7 @@ switch, and stay with the machine.
 **A. Edge Burn is killed mid-job:**
 1. Start a longer job at 10 % (a large square, slow speed).
 2. Open Task Manager ▸ *Details*, find **Edge Burn.exe**, and press **End task**.
-3. The separate watchdog process notices within a fraction of a second, connects and sends stop, reset and `M5`.
+3. The watchdog processes notice within a fraction of a second; one connects and sends stop, reset and `M5`.
    In simulation the laser was dark after about 0.3 s.
 4. In `%USERPROFILE%\.edge_burn\watchdog.log`, the watchdog writes what it did.
 

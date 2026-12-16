@@ -136,6 +136,24 @@ def selftest() -> int:
         import pyclipper  # noqa: F401
         sys.path.insert(0, HERE)
         import edgeburn.main_window, edgeburn.protocol, edgeburn.transport, edgeburn.discover  # noqa: F401,E401
+        import tempfile
+        import edgeburn.preview_worker as pw
+        tmp = tempfile.mkdtemp()
+        svg = os.path.join(tmp, "t.svg")
+        with open(svg, "w") as f:                      # the preview process can draw a card on this PC
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20">'
+                    '<rect x="2" y="2" width="16" height="16" fill="none" stroke="#000"/></svg>')
+        res = pw.render(svg, os.path.join(tmp, "t.png"), {})
+        if not res.get("ok"):
+            raise RuntimeError(f"preview worker: {res}")
+        from edgeburn.watchdog_proc import Heartbeat   # the watchdogs' shared heartbeat works here
+        hb = Heartbeat(os.path.join(tmp, "hb.bin"), write=True)
+        hb.write({"job": True})
+        rd = Heartbeat(os.path.join(tmp, "hb.bin"), write=False)
+        if rd.read()[1].get("job") is not True:
+            raise RuntimeError("watchdog heartbeat file unreadable")
+        rd.close()
+        hb.close()
         out.append(f"ok  Python {sys.version.split()[0]}  PySide6 {PySide6.__version__}  Qt {QtCore.qVersion()}")
         code = 0
     except Exception:

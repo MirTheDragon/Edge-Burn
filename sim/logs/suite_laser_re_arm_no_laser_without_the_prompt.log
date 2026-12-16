@@ -1,0 +1,34 @@
+PASS job running, laser burning
+PASS HOLD: disarmed at once
+PASS held 7 s: the job is stopped for good (interrupted, resumable)  (fault)
+PASS machine's own resume button: nothing fires (the controller's queue was flushed)
+PASS RESUME asks the goggles prompt; refused → nothing
+PASS …and no burning
+PASS RESUME confirmed → the job carries on
+PASS job running
+PASS HOLD 2 s then RESUME: still asks (HOLD disarms at once), then continues
+PASS …laser burns again
+PASS job running
+PASS machine held 7 s: arming lapses and the job is stopped for good
+PASS machine's own resume afterwards: nothing fires
+PASS RESUME in Edge Burn asks first
+PASS job running
+PASS machine hold 2 s + its own resume: the job simply continues (still armed)
+PASS job running
+PASS after a 7 s stall: arming gone, job interrupted  (fault, armed=False)
+PASS …and when the link comes back nothing fires by itself
+PASS RESUME asks and then continues
+PASS job running (cooling breaks every 3 s, 8 s long, 'continue automatically')
+PASS cooling break started  (cooling)
+PASS an 8 s break asks before the laser comes back, even in automatic mode
+PASS …refused: the laser stays off
+PASS job running (2 s cooling breaks, automatic)
+PASS a 2 s break continues by itself (shorter than the re-arm time)
+PASS console 'M4 S100' asks and is sent
+PASS console burn move right away: no second prompt
+PASS console burn move after the head stood still > 5 s: asks again; refused → not sent
+PASS job running
+PASS streamer refuses to send more burn moves: the job pauses as an interruption  (not_armed)
+PASS …and the laser stops
+
+32 checks passed

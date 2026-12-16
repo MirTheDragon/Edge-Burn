@@ -83,10 +83,12 @@ Everything Edge Burn stores is in **`%USERPROFILE%\.edge_burn\`** (e.g. `C:\User
 
 | File | Contents |
 |---|---|
-| `app.json` | all settings, machine profiles and their styles, custom buttons, keyboard shortcuts, theme, test-pattern settings, laser usage. Three keys have no dialog: `watchdog_process` (default `true`; leave it on), `max_points` (default 1,000,000: the largest SVG that opens, in points; the limit of 30,000 separate shapes scales with it) and `max_gcode_lines` (default 2,000,000) |
+| `app.json` | all settings, machine profiles and their styles, custom buttons, keyboard shortcuts, theme, test-pattern settings, laser usage. Keys without a dialog: `watchdog_process` (default `true`; leave it on), `rearm_after_s` (default 5: seconds the laser may be unable to burn before continuing needs the prompt again; can only be made shorter), `max_points` (default 1,000,000: the largest SVG that opens, in points; the limit of 30,000 separate shapes scales with it), `max_gcode_lines` (default 2,000,000) and `preview_keep_days` (default 10: work days a folder's preview cards are kept without opening it) |
 | `journal.json` | a running job and its progress, saved every second, for crash recovery. Removed when the job ends |
 | `crash.log` | why Edge Burn failed to start or crashed |
-| `watchdog.log` | everything the watchdog process did |
+| `watchdog.log` | everything the two watchdog processes did (`[A]` / `[B]`) |
+| `run\<pid>\` | the heartbeat file and watchdog registrations of a running Edge Burn (removed when it's gone) |
+| `previews\` | preview cards: one folder per visited folder, plus `workdays.json` (the days Edge Burn was used) |
 | `selftest.log` | the installer's self-test of the installed program |
 | `linktest_*.md` | Link test reports |
 | `thumbs\` | file-card previews (safe to delete) |

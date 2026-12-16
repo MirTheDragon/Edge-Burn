@@ -33,7 +33,8 @@ edgeburn/
   transport.py          serial (QSerialPort) and TCP (QTcpSocket) links
   grbl.py               Qt side of the link: discovery, reconnect, journal, sleep block, the laser-safety gate
   laser_safety.py       laser-on detection, raw emergency writes, StallWatchdog thread, WatchdogProcess launcher
-  watchdog_proc.py      the separate watchdog process (standard library only)
+  watchdog_proc.py      the watchdog pair: two processes that watch Edge Burn and each other (standard library only)
+  preview_worker.py     the low-priority process that renders file-card pictures
   arm_dialog.py         the laser-on prompt and the goggles slider
   preview.py            cut preview controller
   stream_view.py        the rolling G-code console
@@ -77,14 +78,35 @@ end, fault, abort and disconnect.
 - `main._excepthook`: an unhandled error during a job sends the kill sequence first (PySide6 routes exceptions
   from Qt slots here; the app keeps running, the job is left in *fault*).
 
+### The laser re-arm rule
+`Grbl._arm_expiry()` runs on every UI beat. Once the laser has been unable to burn for `rearm_after_s` (≤ 5 s) —
+the controller not in Run/Jog, or the job held, cooling or stalled — the arming lapses. A job held that long is
+faulted as `paused` (feed hold, then reset at standstill), so the controller has nothing queued that its own resume
+button could restart. `Streamer.may_fire` (wired to `Grbl.armed`) is asked before every job line that can fire; a
+`False` faults the job as `not_armed` instead of sending. `RT_RESUME` with the arming gone asks the prompt first.
+
+### The watchdog pair
+`laser_safety.WatchdogProcess` writes a heartbeat into `~/.edge_burn/run/<pid>/hb.bin` (a memory-mapped
+`[counter u64][length u32][JSON]`, counter odd while writing) and starts `watchdog_proc.py --role A` and `--role B`.
+Each registers in `wd-<role>.json` (a second one for a role exits), watches Edge Burn's process (a handle on
+Windows, a pidfd on Linux) and the heartbeat counter, and restarts its partner through `spawn()` (a spawn lock
+prevents doubles). On an incident the first to create `action.lock` acts; the other takes over only if that one
+dies before writing `done`. Edge Burn calls `ensure()` from the UI beat and from the stall-watchdog thread.
+
+### Preview cards
+`explorer.PreviewWorker` runs `preview_worker.py` as a separate process (it lowers its own priority) and sends it
+one file at a time, smallest first, with a 90 s timeout. `explorer.PreviewCache` keeps one folder per visited folder
+under `~/.edge_burn/previews/`, PNGs named `<name hash>-<size>-<mtime ns>-<scheme hash>`, errors as `.err` JSON, and
+`workdays.json`; at start it deletes folders not visited on the last `preview_keep_days` work days. The window only
+blits the PNGs (`thumb()` is a stat() and a dictionary look-up).
+
 ### Keeping the UI thread light
 Python threads share one interpreter lock, and **PySide6 holds it for the whole of every Qt C++ call**. A long
 draw call in *any* thread therefore freezes the UI thread, the streamer and the watchdog heartbeat; past 2 s the
 stall watchdog stops the job. Rules that follow from this:
-- No heavy work while `Grbl._laser_may_be_on()`: the main window refuses to open files (`_not_while_burning`),
-  defers `_recompile` (`_recompile_stale`), and the Files tab defers previews (`FileExplorer.busy`).
-- Previews run one at a time (`QThreadPool` of 1), are capped at `PREVIEW_MAX_POINTS`, and are decimated to the
-  card's pixels before drawing, so no single draw call is long.
+- No heavy work while `Grbl._laser_may_be_on()`: the main window refuses to open files (`_not_while_burning`)
+  and defers `_recompile` (`_recompile_stale`).
+- Previews run in their own process (above), capped at `PREVIEW_MAX_POINTS`.
 - The canvas batches big designs (`BULK_MIN` = 400 shapes): plain shapes are drawn by one `BulkLayer` item from
   `QLineF` lists (Qt strokes one giant `QPainterPath` ~80× slower) with `DeviceCoordinateCache`; the individual
   `ShapeItem`s get `ItemHasNoContents` but still do hit tests, selection and dragging. Selected, hovered,
@@ -118,7 +140,9 @@ Everything runs headless (`QT_QPA_PLATFORM=offscreen` is set by the tests); no l
 | `python sim/run_failures.py` | the streamer against a simulated GRBL through 17 failure scenarios → `SIMULATION.md` |
 | `python sim/e2e_wifi_test.py` | the whole app against a simulated WiFi laser that drops mid-job |
 | `python sim/order_equiv_test.py` | the fast auto order and kerf loop depths give exactly the original results (`sim/reference/`) |
-| `python sim/crash_matrix_test.py` | the real app crashed / killed / frozen / closed mid-cut in 25 ways → `CRASH_MATRIX.md` |
+| `python sim/rearm_test.py` | the laser never comes back without the prompt: holds, machine holds, stalls, cooling, console, streamer gate |
+| `python sim/preview_cache_test.py` | preview cards: work-day eviction, versions, the worker process (smallest first) |
+| `python sim/crash_matrix_test.py` | the real app crashed / killed / frozen / closed mid-cut in 28 ways → `CRASH_MATRIX.md` |
 | `python sim/stress_svg_test.py` | huge and hostile files in the Files tab, the editor and during a job → `STRESS_TEST.md` |
 | `python sim/benchmark.py` | speed of every stage, streaming line rates, canvas frame times → `BENCHMARK.md` |
 | **`python sim/system_test.py`** | **all of the above in one go** (add `--bench` for the benchmark, `--quick` for a short run) → `SYSTEM_TEST.md` |
@@ -160,7 +184,7 @@ Plates are checked by coverage: every intended burn segment must be within 0.08 
 are measured (`run_failures.evaluate`).
 
 ## Building the Windows installer
-`installer/build.sh` builds `EdgeBurnSetup-1.6.1.exe` **on Linux**; no Windows machine is needed. It needs Python 3,
+`installer/build.sh` builds `EdgeBurnSetup-1.7.0.exe` **on Linux**; no Windows machine is needed. It needs Python 3,
 NSIS (`makensis`), MinGW-w64 and curl.
 1. `fetch_winpy.py` assembles a Windows CPython 3.12 runtime from conda-forge archives (unpacked, nothing executed).
 2. Windows wheels for PySide6 (only the Qt modules used), svgelements and pyclipper.
