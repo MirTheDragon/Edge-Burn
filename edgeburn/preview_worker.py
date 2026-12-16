@@ -96,7 +96,8 @@ def render(path: str, out: str, scheme: dict) -> dict:
     tmp = out + ".tmp.png"
     if not img.save(tmp, "PNG"):
         return {"ok": False, "error": "could not write the preview"}
-    os.replace(tmp, out)
+    from edgeburn.fsutil import replace
+    replace(tmp, out)                       # (retries: the window may be reading the old picture)
     return {"ok": True}
 
 

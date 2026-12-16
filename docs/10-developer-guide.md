@@ -142,13 +142,68 @@ Everything runs headless (`QT_QPA_PLATFORM=offscreen` is set by the tests); no l
 | `python sim/order_equiv_test.py` | the fast auto order and kerf loop depths give exactly the original results (`sim/reference/`) |
 | `python sim/rearm_test.py` | the laser never comes back without the prompt: holds, machine holds, stalls, cooling, console, streamer gate |
 | `python sim/preview_cache_test.py` | preview cards: work-day eviction, versions, the worker process (smallest first) |
-| `python sim/crash_matrix_test.py` | the real app crashed / killed / frozen / closed mid-cut in 28 ways → `CRASH_MATRIX.md` |
+| `python sim/blindspot_fuzz.py --seeds 100` | random faults on 8 kinds of controller firmware, judged by safety rules instead of expected results → `BLINDSPOTS.md` |
+| `python sim/beta_testers.py` | 18 sessions of five virtual beta testers clicking through the real window, judged from the simulator's ground truth → `BETA_TESTERS.md` |
+| `python sim/paintguard_test.py` | a failing paint handler neither crashes the app nor stops a job: 8 checks |
+| `python sim/signal_args_check.py` | static: no button's `clicked(bool)` lands in a slot parameter; no undefined names (pyflakes) |
+| `python sim/crash_matrix_test.py` | the real app crashed / killed / frozen / closed mid-cut in 28 ways → `CRASH_MATRIX.md` (on Windows: the 16 WiFi cases) |
 | `python sim/stress_svg_test.py` | huge and hostile files in the Files tab, the editor and during a job → `STRESS_TEST.md` |
 | `python sim/benchmark.py` | speed of every stage, streaming line rates, canvas frame times → `BENCHMARK.md` |
 | **`python sim/system_test.py`** | **all of the above in one go** (add `--bench` for the benchmark, `--quick` for a short run) → `SYSTEM_TEST.md` |
 
 Run `python sim/system_test.py --bench` before every release. Each report compares itself with the previous run
 (`sim/*_results.json`), so a change in behaviour or speed stands out.
+
+### Windows and Linux on every push
+`.github/workflows/system-test.yml` runs `python main.py --selftest` and `python sim/system_test.py --ci --quick` on
+GitHub's `windows-latest` and `ubuntu-latest` machines (Python 3.12, the version the installer ships) after every
+push to `main`. The test harness is the same on both: `sim/_plat.py` hides the differences (ending a process
+without warning, freezing and thawing one, a native crash, peak memory). On Windows three parts are skipped and
+listed as such (`POSIX_ONLY` in `system_test.py`): the USB cases need a pseudo serial port, the stress test a
+per-process memory limit. `--ci` leaves the committed reports alone, writes `SYSTEM_TEST_<system>.md`, and prints
+the output of any failed part into the log.
+
+### The blind-spot fuzzer
+The 17 failure scenarios in `run_failures.py` each have an expected result. `sim/blindspot_fuzz.py` has none: it
+draws one or two faults at random moments (drops, stalls, brown-outs, lost and duplicated replies, corrupted lines,
+a frozen controller, the machine's own hold button), runs the real streamer through them on each firmware variant,
+and checks rules that must hold whatever happens:
+- no stray burn of 1 mm or more, and nothing burned outside the plate's paths;
+- the job is never stuck: it finishes or ends in a state the operator can resume from;
+- "finished" means at least 99.9 % of the plate is cut;
+- the beam is never on while the head stands still (ground truth, below), except while the controller itself is frozen;
+- at the end the beam is off and the controller has `M5`.
+
+`--only SEED:VARIANT` replays one run with its event log. A failure is a blind spot: fix it, then add the seed's
+scenario to `run_failures.py` if it deserves a permanent place.
+
+### Firmware variants and the ground-truth beam
+`sim_grbl.SimGrbl` takes `laser_mode`, `accel`, `rx`, `planner`, `s10` (`$10` status options), `bf`, `wco_every`
+and keeps a `settings` dict that `$n=v` changes. `laser_sim.VARIANTS` names eight combinations: `classic`,
+`sparse_status`, `factory_status` (`$10=1`), `no_bf`, `wpos`, `big_buffers`, `slow_decel`, `laser_mode_off`.
+The simulator also keeps the truth about the beam, independent of what Edge Burn believes: `beam`, `beam_log` (every
+on/off with its time), `beam_on_s`, and `still_beam` (every interval the beam was on while the head stood still;
+`M3`, `$32=0` and a frozen controller produce these). Safety checks in the fuzzer and the beta testers read only
+this.
+
+### Virtual beta testers
+`sim/beta_testers.py` starts the simulated laser and the real window (`sim/_beta_child.py`), and lets a persona
+drive it with real mouse and key events — including dragging the goggles in the laser-on prompt:
+
+| Persona | What they do |
+|---|---|
+| `beginner` | follows the handbook slowly, cancels the prompt once, presses HOLD, resumes |
+| `impatient` | Enter and Space on every dialog, double-clicks RUN, HOLD / RESUME / STOP at random |
+| `walkaway` | starts the job and leaves; the machine's hold button is pressed, the link stalls |
+| `power` | runs a G-code file with `M3`, switches theme and opens files mid-job, uses the console focus beam |
+| `chaos` | random buttons, menu actions, keys and prompt answers |
+
+The oracle (`judge`) never looks at Edge Burn's own state. From the simulator's ground truth and the tester's log
+it checks: no beam without a prompt the tester confirmed (also after any pause longer than the re-arm time), no
+confirmation by keyboard or after Esc, no beam with the head standing still (except an `M3` file run as written and
+the focus beam for at most 7 s), beam off and `M5` at the end, no error in `crash.log`, the window never
+unresponsive for more than 1 s during a job, and the plate complete when the persona saw the job through.
+Add a persona as a function in `_beta_child.py` and a row in `SESSIONS`.
 
 ### The crash matrix: running and extending it
 `sim/crash_matrix_test.py` starts the simulated laser (`laser_sim.py`, WiFi or USB), starts the real window in a
@@ -184,7 +239,7 @@ Plates are checked by coverage: every intended burn segment must be within 0.08 
 are measured (`run_failures.evaluate`).
 
 ## Building the Windows installer
-`installer/build.sh` builds `EdgeBurnSetup-1.7.0.exe` **on Linux**; no Windows machine is needed. It needs Python 3,
+`installer/build.sh` builds `EdgeBurnSetup-1.8.0.exe` **on Linux**; no Windows machine is needed. It needs Python 3,
 NSIS (`makensis`), MinGW-w64 and curl.
 1. `fetch_winpy.py` assembles a Windows CPython 3.12 runtime from conda-forge archives (unpacked, nothing executed).
 2. Windows wheels for PySide6 (only the Qt modules used), svgelements and pyclipper.

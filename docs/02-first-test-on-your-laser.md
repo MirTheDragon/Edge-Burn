@@ -18,7 +18,7 @@ Work through the stages in order. Each one ends with what you should see. If som
 - [ ] **Fire safety:** a fire extinguisher or a fire blanket within reach. Never leave the machine while it runs.
 - [ ] **A way to cut power:** know where the laser's power switch or plug is, and be able to reach it.
 - [ ] **Focus** the laser on the scrap as the manufacturer describes.
-- [ ] Install the latest **`EdgeBurnSetup-1.7.0.exe`**. Close LaserGRBL, LightBurn and the laser's own app: an ESP32
+- [ ] Install the latest **`EdgeBurnSetup-1.8.0.exe`**. Close LaserGRBL, LightBurn and the laser's own app: an ESP32
       board accepts only one client at a time.
 
 ## Stage 1 – Connect, nothing moves

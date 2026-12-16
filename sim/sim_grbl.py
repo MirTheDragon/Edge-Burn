@@ -11,6 +11,14 @@ Models the parts that matter for streaming failures:
   reset zeroes the believed position while the head stays where it is, so a resume without homing burns in
   the wrong place.
 - Homing ($H) re-references the believed position to the physical one.
+
+Ground truth for safety checks (independent of what the host believes):
+- beam: is the laser emitting right now. M4 in laser mode: only while moving on a burn move. M3 in laser mode
+  (constant power): also while standing still after a burn move, until S0 / M5 / hold / reset. Laser mode off
+  ($32=0): whenever M3/M4 is active with S>0, moving or not, hold or not. A frozen controller keeps its output.
+- still_beam: every interval the beam was on with the head not moving (the fire hazard), beam_on_s, beam_log.
+Firmware variants (constructor arguments; the defaults are the classic behaviour): buffer sizes, $10 status
+options (MPos/WPos, Bf field), how often WCO is reported, feed-hold deceleration from an acceleration value.
 """
 from __future__ import annotations
 
@@ -28,7 +36,23 @@ class SimGrbl:
     PLANNER = 15
     RAPID = 6000.0
 
-    def __init__(self, homing=True, soft_limits=None, ip="192.168.1.57"):
+    def __init__(self, homing=True, soft_limits=None, ip="192.168.1.57", *, laser_mode=True, accel=None,
+                 rx=None, planner=None, s10=3, bf=True, wco_every=1, hold_laser_off=True, banner=None):
+        self.RX = rx or self.RX
+        self.PLANNER = planner or self.PLANNER
+        self.settings = {10: s10, 30: 1000, 32: 1 if laser_mode else 0, 130: 400, 131: 400}
+        self.accel = accel                  # mm/s²: feed hold takes speed/accel to stop (None: 40 ms)
+        self.bf = bf                        # firmware can report Bf: at all
+        self.wco_every = max(1, wco_every)  # WCO only in every n-th status report (real GRBL: 10 or 30)
+        self.hold_laser_off = hold_laser_off
+        self.banner_text = banner or "Grbl 1.1h ['$' for help]"
+        self.beam = False                   # ground truth: is the laser emitting
+        self.beam_log: list[tuple] = []     # (t, 1/0) transitions
+        self.beam_on_s = 0.0
+        self.still_beam: list[tuple] = []   # (t_start, seconds): beam on while the head stood still
+        self._still = None
+        self._m3_on = False
+        self._reports = 0
         self.homing = homing
         self.check_mode = False
         self.ip = ip
@@ -61,9 +85,11 @@ class SimGrbl:
         self.homing_until = None
         self.want_status = False
         self.boot_until = None
+        self.hold_decel = 0.04
+        self._m3_on = False
 
     def banner(self):
-        self.out(b"\r\nGrbl 1.1h ['$' for help]\r\n")
+        self.out(b"\r\n" + self.banner_text.encode() + b"\r\n")
         if self.state == "Alarm":
             self.out(b"[MSG:'$H'|'$X' to unlock]\r\n")
 
@@ -77,6 +103,7 @@ class SimGrbl:
         moving = self.cur is not None and not (self.hold and self.state == "Hold:0")
         self._boot(alarm=moving)
         if moving:
+            self.events.append((self.t_now, "alarm3"))     # reset while moving: position can't be trusted
             self.out(b"ALARM:3\r\n")
         self.banner()
 
@@ -94,6 +121,8 @@ class SimGrbl:
                 if self.cur or self.planner:
                     if not self.hold:
                         self.hold, self.hold_t, self.state = True, t, "Hold:1"
+                        v = (self.cur["feed"] / 60.0) if self.cur else 0.0
+                        self.hold_decel = max(0.04, v / self.accel) if self.accel else 0.04
             elif c == b"~":
                 if self.hold:
                     self.hold = False
@@ -143,8 +172,9 @@ class SimGrbl:
                 gs = [v for k, v in toks if k == "G"]
                 w["_abs"] = 53 if 53 in gs else 90 if 90 in gs else 91
                 return "ok", ("jog", w)
-            if re.match(r"^\$\d+=[-\d.]+$", s):
-                return "ok", None
+            m = re.match(r"^\$(\d+)=([-\d.]+)$", s)
+            if m:
+                return "ok", ("setting", int(m.group(1)), float(m.group(2)))
             return "error", 3
         if self.state == "Alarm":
             return "error", 9
@@ -189,6 +219,12 @@ class SimGrbl:
                 target[0] = v + self.wco[0]; has_xy = True
             elif w == "Y":
                 target[1] = v + self.wco[1]; has_xy = True
+        if not has_xy:                        # a spindle / power change with no move (M3 can light up standing still)
+            sp, S = self.modal["spindle"], self.modal["S"]
+            if sp == 5 or S <= 0:
+                self._m3_on = False
+            elif sp == 3 and self.modal["motion"] == 1 and self.cur is None and not self.planner:
+                self._m3_on = True
         if g10 or not has_xy:
             return None
         if math.hypot(target[0] - self._plan_end()[0], target[1] - self._plan_end()[1]) < 1e-6:
@@ -208,15 +244,39 @@ class SimGrbl:
             return list(self.cur["end"])
         return list(self.belief)
 
+    def _beam_set(self, on: bool, t: float, dt: float, moving: bool):
+        if on != self.beam:
+            self.beam = on
+            self.beam_log.append((round(t, 3), int(on)))
+        if on:
+            self.beam_on_s += dt
+            self.last_burn_t = t
+        if on and not moving:
+            if self._still is None:
+                self._still = [t, 0.0]
+            self._still[1] += dt
+        elif self._still is not None:
+            if self._still[1] > 0.004:
+                self.still_beam.append((round(self._still[0], 3), round(self._still[1], 3)))
+            self._still = None
+
+    def still_total(self) -> float:
+        return round(sum(d for _, d in self.still_beam) + (self._still[1] if self._still else 0.0), 3)
+
     def step(self, t: float, dt: float):
         self.t_now = t
-        if not self.powered or self.frozen:
+        if not self.powered:
+            self._beam_set(False, t, dt, False)
+            return
+        if self.frozen:                               # firmware hang: the output stays as it was
+            self._beam_set(self.beam, t, dt, False)
             return
         if self.boot_until:
             if t < self.boot_until:
                 return
             self.boot_until = None
             self.banner()
+        moved = moved_laser = False
         # consume RX into the line buffer and plan complete lines
         while self.homing_until is None:
             if b"\n" not in self.line:
@@ -272,7 +332,7 @@ class SimGrbl:
                                      "done": 0.0, "jog": True})
                 self.state = "Jog"
             elif act and act[0] == "info":
-                self.out(b"[VER:1.1h.20211015:]\r\n[OPT:VL,15,128]\r\n")
+                self.out(f"[VER:1.1h.20211015:]\r\n[OPT:VL,{self.PLANNER},{self.RX}]\r\n".encode())
             elif act and act[0] == "gstate":
                 self.out(f"[GC:G{self.modal['motion']} G54 G17 G21 G90 G94 M{self.modal['spindle']} M9 T0 "
                          f"F{self.modal['F']:g} S{self.modal['S']:g}]\r\n".encode())
@@ -304,7 +364,9 @@ class SimGrbl:
                 if self.state == "Alarm":
                     self.state = "Idle"
             elif act and act[0] == "settings":
-                self.out(b"$10=3\r\n$30=1000\r\n$32=1\r\n$130=400\r\n$131=400\r\n")
+                self.out("".join(f"${k}={v:g}\r\n" for k, v in self.settings.items()).encode())
+            elif act and act[0] == "setting":
+                self.settings[act[1]] = act[2]
             self.line = bytearray()
             self.out(b"ok\r\n")
         if self.homing_until is not None and t >= self.homing_until:
@@ -314,7 +376,7 @@ class SimGrbl:
             self.state = "Idle"
             self.out(b"ok\r\n")
         # motion
-        if self.hold and self.state == "Hold:1" and t - self.hold_t >= 0.04:
+        if self.hold and self.state == "Hold:1" and t - self.hold_t >= self.hold_decel:
             self.state = "Hold:0"
         moving_allowed = not (self.hold and self.state == "Hold:0") and self.homing_until is None
         if moving_allowed:
@@ -324,6 +386,7 @@ class SimGrbl:
                     if not self.planner:
                         break
                     self.cur = self.planner.popleft()
+                    self._m3_on = bool(self.cur["laser"])
                     if self._gap > 0 and self.modal["spindle"] in (3, 4):     # the head waited for this block
                         self.starves.append((round(t, 3), round(self._gap, 3)))
                         self._gap = 0.0
@@ -336,7 +399,9 @@ class SimGrbl:
                 d = min(remain, v * budget)
                 frac0 = b["done"]
                 b["done"] += d / L if L > 0 else 1
+                moved = moved or d > 0
                 if b["laser"] and d > 0:
+                    moved_laser = True
                     p0 = self._lerp(b, frac0)
                     p1 = self._lerp(b, b["done"])
                     off = (self.phys[0] - self.belief[0], self.phys[1] - self.belief[1])
@@ -370,15 +435,35 @@ class SimGrbl:
             if self._gap > 0 and self.cur is not None and self.modal["spindle"] in (3, 4):
                 self.starves.append((round(t, 3), round(self._gap, 3)))
             self._gap = 0.0
+        # ground truth: is the laser emitting (see the module docstring)
+        sp, S = self.modal["spindle"], self.modal["S"]
+        if moved_laser:
+            on = True
+        elif self.state == "Alarm" or self.homing_until is not None:
+            on = False
+        elif int(self.settings.get(32, 1)) != 1:
+            on = sp in (3, 4) and S > 0
+        elif sp == 3:
+            on = self._m3_on and S > 0 and not (self.state == "Hold:0" and self.hold_laser_off)
+        else:
+            on = False
+        self._beam_set(on, t, dt, moved)
         if self.want_status:
             self.want_status = False
+            self._reports += 1
             pa = self.PLANNER - len(self.planner) - (1 if self.cur else 0)
             ra = self.RX - len(self.rx)
             feed = self.cur["feed"] if self.cur and self.state == "Run" else 0
             acc = {3: "|A:S", 4: "|A:C"}.get(self.modal["spindle"], "") if self.modal["S"] > 0 else ""
-            self.out((f"<{self.state}|MPos:{self.belief[0]:.3f},{self.belief[1]:.3f},0.000|Bf:{pa},{ra}"
-                      f"|FS:{feed:.0f},{self.modal['S']:.0f}|WCO:{self.wco[0]:.3f},{self.wco[1]:.3f},0.000{acc}>\r\n"
-                      ).encode())
+            s10 = int(self.settings.get(10, 3))
+            if s10 & 1:
+                pos = f"MPos:{self.belief[0]:.3f},{self.belief[1]:.3f},0.000"
+            else:
+                pos = f"WPos:{self.belief[0] - self.wco[0]:.3f},{self.belief[1] - self.wco[1]:.3f},0.000"
+            bf = f"|Bf:{pa},{ra}" if (self.bf and s10 & 2) else ""
+            wco = (f"|WCO:{self.wco[0]:.3f},{self.wco[1]:.3f},0.000"
+                   if self.wco_every == 1 or self._reports % self.wco_every == 1 else "")
+            self.out(f"<{self.state}|{pos}{bf}|FS:{feed:.0f},{self.modal['S']:.0f}{wco}{acc}>\r\n".encode())
 
     @staticmethod
     def _lerp(b, f):

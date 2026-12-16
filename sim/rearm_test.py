@@ -219,10 +219,24 @@ check("console burn move right away: no second prompt", r.g.send("G1 X10 Y10 F60
 pump(1.0)
 pump(30, lambda: r.g.st.status.get("state", "").startswith("Idle"))    # the move is done
 pump(6.5)                                                                # head standing still, laser dark
+s = r.sim()
+check("after the head stood still > 5 s the laser is switched off by Edge Burn (M5) and disarmed",
+      s.get("spindle") == 5 and not r.g.armed and not s.get("beam"), f"M{s.get('spindle')}, armed={r.g.armed}")
 r.answer = False
-check("console burn move after the head stood still > 5 s: asks again; refused → not sent",
-      r.g.send("G1 X20 Y10 F600") is False and r.asked.count("manual") == 2)
-r.g.send("M5")
+check("the next console laser command asks again; refused → not sent",
+      r.g.send("M4 S100") is False and r.asked.count("manual") == 2)
+r.close()
+
+# ------------------------------------------------------------------ 7b. focusing with M3: the beam is ON while standing
+r = Rig()
+r.g.send("G1 F1000")
+check("console 'M3 S20' (focus beam) asks and lights the laser with the head standing still",
+      r.g.send("M3 S20") is True and pump(3, lambda: r.sim().get("beam")))
+pump(8.0)
+s = r.sim()
+check("…Edge Burn switches it off again after 5 s (measured: the beam really is off)",
+      not s.get("beam") and s.get("spindle") == 5 and 3.0 < s.get("still_total", 0) < 7.5,
+      f"beam stood on for {s.get('still_total')} s")
 r.close()
 
 # ------------------------------------------------------------------ 8. the streamer's own gate

@@ -11,7 +11,7 @@ Coverage = share of the intended burn that got burned. Stray = burn where nothin
 | USB, no faults | COMPLETE (100.0%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 0 mm |
 | WiFi, normal jitter | COMPLETE (100.0%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 0 mm |
 | USB cable drop 3 s mid-cut (controller keeps power, no auto-reset) | INCOMPLETE (53.8%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 0 mm |
-| USB drop 3 s, Arduino auto-resets on reconnect, has homing | INCOMPLETE (53.8%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 49 mm |
+| USB drop 3 s, Arduino auto-resets on reconnect, has homing | INCOMPLETE (53.8%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 50 mm |
 | USB drop 3 s, Arduino auto-resets, NO homing switches | INCOMPLETE (53.8%, stray 0.0 mm) | **INCOMPLETE** | 56.21% | 0.0 mm | 0 mm |
 | WiFi drops 4 s mid-cut | INCOMPLETE (84.1%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 0 mm |
 | WiFi stall 1.5 s (TCP survives) | COMPLETE (100.0%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 0 mm |
@@ -22,9 +22,9 @@ Coverage = share of the intended burn that got burned. Stray = burn where nothin
 | Corrupted digit, still valid G-code, lands on the bed | RUINED (stray burns) (100.0%, stray 43.8 mm) | **RUINED (stray burns)** | 97.99% | 75.5 mm | 1 mm |
 | Corrupted digit lands off the bed, soft limits OFF | RUINED (stray burns) (100.0%, stray 1761.7 mm) | **RUINED (stray burns)** | 97.99% | 1782.7 mm | 10 mm |
 | Corrupted digit lands off the bed, soft limits ON ($20=1) | INCOMPLETE (68.4%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 0 mm |
-| One 'ok' lost on the way back | COMPLETE (100.0%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 0 mm |
+| One 'ok' lost on the way back | COMPLETE (100.0%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 40 mm |
 | One 'ok' duplicated (sender over-fills RX buffer) | COMPLETE (100.0%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 0 mm |
-| Laptop sleeps / app crashes mid-job, restart 10 s later, has homing | INCOMPLETE (58.2%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 95 mm |
+| Laptop sleeps / app crashes mid-job, restart 10 s later, has homing | INCOMPLETE (58.2%, stray 0.0 mm) | **COMPLETE** | 100.00% | 0.0 mm | 97 mm |
 
 ## Event logs (edge)
 
@@ -45,7 +45,7 @@ Outcome: COMPLETE — finished
 ```
    0.61 [reconnected] {'pos_trusted': True}
   32.35 FAULT [link_lost] port vanished — resume point: path 52 (leg_outline), 67% of job
-  32.35 [fault] {'kind': 'link_lost', 'detail': 'port vanished', 'resume_line': 125, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.6684491978609626, 't': 32.35199999999357, 'max_sent': 128, 'last_pos': (224.735, 64.566), 'pos_lost': False, 'acked': 129, 'flushed_early': False}
+  32.35 [fault] {'kind': 'link_lost', 'detail': 'port vanished', 'resume_line': 125, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.6684491978609626, 't': 32.35199999999357, 'max_sent': 128, 'last_pos': (224.15300000000002, 64.712), 'pos_lost': False, 'acked': 129, 'flushed_early': False, 'uncertain': False, 'err_line': None}
   32.35 [link_down] {'reason': 'port vanished'}
   35.97 [reconnected] {'pos_trusted': True}
   37.00 [resumed] {'path': 52, 'shape': 'leg_outline', 'from_kind': 'link_lost', 'line': 129}
@@ -56,7 +56,7 @@ Outcome: COMPLETE — finished
 ```
    0.61 [reconnected] {'pos_trusted': True}
   32.35 FAULT [link_lost] port vanished — resume point: path 52 (leg_outline), 67% of job
-  32.35 [fault] {'kind': 'link_lost', 'detail': 'port vanished', 'resume_line': 125, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.6684491978609626, 't': 32.35199999999357, 'max_sent': 128, 'last_pos': (224.735, 64.566), 'pos_lost': False, 'acked': 129, 'flushed_early': False}
+  32.35 [fault] {'kind': 'link_lost', 'detail': 'port vanished', 'resume_line': 125, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.6684491978609626, 't': 32.35199999999357, 'max_sent': 128, 'last_pos': (224.15300000000002, 64.712), 'pos_lost': False, 'acked': 129, 'flushed_early': False, 'uncertain': False, 'err_line': None}
   32.35 [link_down] {'reason': 'port vanished'}
   37.17 [reconnected] {'pos_trusted': False}
   37.20 homing to recover position
@@ -68,7 +68,7 @@ Outcome: INCOMPLETE — stopped safely: position lost and no homing — operator
 ```
    0.61 [reconnected] {'pos_trusted': True}
   32.35 FAULT [link_lost] port vanished — resume point: path 52 (leg_outline), 67% of job
-  32.35 [fault] {'kind': 'link_lost', 'detail': 'port vanished', 'resume_line': 125, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.6684491978609626, 't': 32.35199999999357, 'max_sent': 128, 'last_pos': (224.735, 64.566), 'pos_lost': False, 'acked': 129, 'flushed_early': False}
+  32.35 [fault] {'kind': 'link_lost', 'detail': 'port vanished', 'resume_line': 125, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.6684491978609626, 't': 32.35199999999357, 'max_sent': 128, 'last_pos': (224.15300000000002, 64.712), 'pos_lost': False, 'acked': 129, 'flushed_early': False, 'uncertain': False, 'err_line': None}
   32.35 [link_down] {'reason': 'port vanished'}
   37.17 [reconnected] {'pos_trusted': False}
 ```
@@ -76,14 +76,14 @@ Outcome: INCOMPLETE — stopped safely: position lost and no homing — operator
 Outcome: COMPLETE — finished
 ```
    0.63 [reconnected] {'pos_trusted': True}
-  40.73 no data from controller for 5.0s — link considered dead
-  40.73 [link_dead] {}
-  40.73 FAULT [link_lost] watchdog — resume point: path 52 (leg_outline), 70% of job
-  40.73 [fault] {'kind': 'link_lost', 'detail': 'watchdog', 'resume_line': 130, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.6951871657754011, 't': 40.73000000000381, 'max_sent': 134, 'last_pos': (280.161, 79.581), 'pos_lost': False, 'acked': 135, 'flushed_early': False}
-  40.73 [link_down] {'reason': 'watchdog'}
+  40.75 no data from controller for 5.0s — link considered dead
+  40.75 [link_dead] {}
+  40.75 FAULT [link_lost] watchdog — resume point: path 52 (leg_outline), 70% of job
+  40.75 [fault] {'kind': 'link_lost', 'detail': 'watchdog', 'resume_line': 130, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.6951871657754011, 't': 40.75000000000384, 'max_sent': 134, 'last_pos': (281.995, 80.497), 'pos_lost': False, 'acked': 135, 'flushed_early': False, 'uncertain': False, 'err_line': None}
+  40.75 [link_down] {'reason': 'watchdog'}
   41.92 [reconnected] {'pos_trusted': True}
   42.95 [resumed] {'path': 52, 'shape': 'leg_outline', 'from_kind': 'link_lost', 'line': 135}
-  75.24 [job_done] {'label': 'resume@52'}
+  75.42 [job_done] {'label': 'resume@52'}
 ```
 ### WiFi stall 1.5 s (TCP survives)
 Outcome: COMPLETE — finished
@@ -98,18 +98,18 @@ Outcome: COMPLETE — finished
   33.74 no data from controller for 5.0s — link considered dead
   33.74 [link_dead] {}
   33.74 FAULT [link_lost] watchdog — resume point: path 51 (slot_b), 64% of job
-  33.74 [fault] {'kind': 'link_lost', 'detail': 'watchdog', 'resume_line': 119, 'resume_path': 51, 'shape': 'slot_b', 'done': 0.6363636363636364, 't': 33.74199999999527, 'max_sent': 124, 'last_pos': (149.444, 35.471000000000004), 'pos_lost': False, 'acked': 125, 'flushed_early': False}
+  33.74 [fault] {'kind': 'link_lost', 'detail': 'watchdog', 'resume_line': 119, 'resume_path': 51, 'shape': 'slot_b', 'done': 0.6363636363636364, 't': 33.74199999999527, 'max_sent': 124, 'last_pos': (152.265, 28.630000000000003), 'pos_lost': False, 'acked': 125, 'flushed_early': False, 'uncertain': False, 'err_line': None}
   33.74 [link_down] {'reason': 'watchdog'}
   38.53 [reconnected] {'pos_trusted': True}
   39.60 [resumed] {'path': 52, 'shape': 'leg_outline', 'from_kind': 'link_lost', 'line': 125}
-  79.47 [job_done] {'label': 'resume@52'}
+  79.68 [job_done] {'label': 'resume@52'}
 ```
 ### Controller brown-out reset mid-cut (PSU/EMI), has homing
 Outcome: COMPLETE — finished
 ```
    0.61 [reconnected] {'pos_trusted': True}
   40.95 FAULT [controller_reset] controller reset itself during the job — resume point: path 52 (leg_outline), 72% of job
-  40.95 [fault] {'kind': 'controller_reset', 'detail': 'controller reset itself during the job', 'resume_line': 134, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.7165775401069518, 't': 40.954000000004086, 'max_sent': 137, 'last_pos': (198.858, 38.929), 'pos_lost': True, 'acked': 138, 'flushed_early': False}
+  40.95 [fault] {'kind': 'controller_reset', 'detail': 'controller reset itself during the job', 'resume_line': 134, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.7165775401069518, 't': 40.954000000004086, 'max_sent': 137, 'last_pos': (199.395, 39.197), 'pos_lost': True, 'acked': 138, 'flushed_early': False, 'uncertain': False, 'err_line': None}
   40.95 [controller_reset] {}
   41.30 homing to recover position
   44.50 [resumed] {'path': 52, 'shape': 'leg_outline', 'from_kind': 'controller_reset', 'line': 135}
@@ -119,11 +119,8 @@ Outcome: COMPLETE — finished
 Outcome: COMPLETE — finished
 ```
    0.61 [reconnected] {'pos_trusted': True}
-  37.09 error:20 Unsupported command ← 'G1 X195 Y37'
-  37.09 FAULT [gcode_error] error:20 Unsupported command ← 'G1 X195 Y37' — resume point: path 52 (leg_outline), 71% of job
-  37.09 [fault] {'kind': 'gcode_error', 'detail': "error:20 Unsupported command ← 'G1 X195 Y37'", 'resume_line': 132, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.7058823529411765, 't': 37.089999999999364, 'max_sent': 135, 'last_pos': (248.23000000000002, 63.614999999999995), 'pos_lost': False, 'acked': 135, 'flushed_early': True}
-  38.55 [resumed] {'path': 52, 'shape': 'leg_outline', 'from_kind': 'gcode_error', 'line': 133}
-  72.29 [job_done] {'label': 'resume@52'}
+  37.09 error:20 Unsupported command ← 'G1 X195 Y37'  → resending (retry 1)
+  71.03 [job_done] {'label': 'job'}
 ```
 ### Same, with Safe mode (one line in flight)
 Outcome: COMPLETE — finished
@@ -136,7 +133,7 @@ Outcome: COMPLETE — finished
 Outcome: RUINED (stray burns) — finished
 ```
    0.61 [reconnected] {'pos_trusted': True}
-  72.29 [job_done] {'label': 'job'}
+  72.50 [job_done] {'label': 'job'}
 ```
 ### Corrupted digit lands off the bed, soft limits OFF
 Outcome: RUINED (stray burns) — finished
@@ -150,7 +147,7 @@ Outcome: COMPLETE — finished
    0.61 [reconnected] {'pos_trusted': True}
   37.09 ALARM:2  Soft limit — target outside travel
   37.09 FAULT [alarm] ALARM:2 Soft limit — target outside travel — resume point: path 52 (leg_outline), 71% of job
-  37.09 [fault] {'kind': 'alarm', 'detail': 'ALARM:2 Soft limit — target outside travel', 'resume_line': 132, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.7058823529411765, 't': 37.089999999999364, 'max_sent': 135, 'last_pos': (248.23000000000002, 63.614999999999995), 'pos_lost': False, 'acked': 135, 'flushed_early': False}
+  37.09 [fault] {'kind': 'alarm', 'detail': 'ALARM:2 Soft limit — target outside travel', 'resume_line': 132, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.7058823529411765, 't': 37.089999999999364, 'max_sent': 135, 'last_pos': (248.767, 63.882999999999996), 'pos_lost': False, 'acked': 135, 'flushed_early': False, 'uncertain': False, 'err_line': None}
   38.35 [resumed] {'path': 52, 'shape': 'leg_outline', 'from_kind': 'alarm', 'line': 133}
   72.29 [job_done] {'label': 'resume@52'}
 ```
@@ -158,10 +155,10 @@ Outcome: COMPLETE — finished
 Outcome: COMPLETE — finished
 ```
    0.61 [reconnected] {'pos_trusted': True}
-  71.03 FAULT [ack_lost] controller idle with acks outstanding (lost data) — resume point: path None (), 99% of job
-  71.03 [fault] {'kind': 'ack_lost', 'detail': 'controller idle with acks outstanding (lost data)', 'resume_line': 186, 'resume_path': None, 'shape': '', 'done': 0.9946524064171123, 't': 71.02800000001587, 'max_sent': 186, 'last_pos': (0.0, 0.0), 'pos_lost': False, 'acked': 186, 'flushed_early': False}
-  72.10 [resumed] {'path': None, 'shape': '', 'from_kind': 'ack_lost', 'line': 186}
-  72.29 [job_done] {'label': 'finish'}
+  40.49 FAULT [ack_lost] controller idle with acks outstanding (lost data) — a reply or a move was lost on the way; resume cuts the last moves again so nothing is skipped — resume point: path 52 (leg_outline), 72% of job
+  40.49 [fault] {'kind': 'ack_lost', 'detail': 'controller idle with acks outstanding (lost data) — a reply or a move was lost on the way; resume cuts the last moves again so nothing is skipped', 'resume_line': 135, 'resume_path': 52, 'shape': 'leg_outline', 'done': 0.7219251336898396, 't': 40.48800000000352, 'max_sent': 136, 'last_pos': (185.0, 19.5), 'pos_lost': False, 'acked': 136, 'flushed_early': False, 'uncertain': True, 'err_line': 136}
+  41.50 [resumed] {'path': 52, 'shape': 'leg_outline', 'from_kind': 'ack_lost', 'line': 135}
+  74.18 [job_done] {'label': 'resume@52'}
 ```
 ### One 'ok' duplicated (sender over-fills RX buffer)
 Outcome: COMPLETE — finished
@@ -179,5 +176,5 @@ Outcome: COMPLETE — finished
   46.61 [reconnected] {'pos_trusted': False}
   46.65 homing to recover position
   49.80 [resumed] {'path': 52, 'shape': 'leg_outline', 'from_kind': 'app_restart', 'line': 129}
-  89.40 [job_done] {'label': 'resume@52'}
+  89.60 [job_done] {'label': 'resume@52'}
 ```

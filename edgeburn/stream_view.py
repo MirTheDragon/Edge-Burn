@@ -15,6 +15,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QWidget
 
 from . import theme
+from .paintguard import guard
 
 FADE_ROWS = 14            # rows over which older lines fade to the dim grey
 
@@ -65,6 +66,8 @@ class StreamView(QWidget):
     # ------------------------------------------------------------------ data
     def load(self, lines, line_si, shape_colors, shape_names):
         self.lines = list(lines)
+        line_si = list(line_si)[:len(self.lines)]
+        line_si += [-1] * (len(self.lines) - len(line_si))      # one entry per line, whatever the caller passed
         self.colors = [QColor(shape_colors[i]) if 0 <= i < len(shape_colors) else None for i in line_si]
         self.names = [shape_names[i] if 0 <= i < len(shape_names) else "" for i in line_si]
         self.head = -1
@@ -116,13 +119,14 @@ class StreamView(QWidget):
     # ------------------------------------------------------------------ paint
     def _line_color(self, i: int) -> QColor:
         ln = self.lines[i]
-        c = self.colors[i]
+        c = self.colors[i] if i < len(self.colors) else None
         if c is None:
             return self.setup                       # header, footer, M-codes
         if ln.startswith("G0"):
             return _mix(c, self.travel, 0.65)       # travel: a hint of the object's colour
         return c.lighter(115)
 
+    @guard
     def paintEvent(self, _e):
         p = QPainter(self)
         p.fillRect(self.rect(), self.bg)
@@ -171,7 +175,7 @@ class StreamView(QWidget):
             p.setPen(_mix(self.dim, self.bg, 0.25 + 0.4 * fade))
             p.drawText(QRectF(x_num, y, n_w - 6, self.row_h), Qt.AlignVCenter | Qt.AlignRight, str(i + 1))
             # style colour bar
-            if self.colors[i] is not None:
+            if i < len(self.colors) and self.colors[i] is not None:
                 bc = QColor(self.colors[i])
                 bc.setAlphaF(1.0 - 0.6 * fade)
                 p.fillRect(QRectF(x_bar, y + 3, 3, self.row_h - 6), bc)
@@ -181,7 +185,7 @@ class StreamView(QWidget):
             p.drawText(QRectF(x_code, y, code_w, self.row_h), Qt.AlignVCenter | Qt.AlignLeft,
                        self.fm.elidedText(self.lines[i], Qt.ElideRight, code_w))
             # object name, only where it changes (keeps the column readable)
-            nm = self.names[i]
+            nm = self.names[i] if i < len(self.names) else ""
             if nm and (i == 0 or self.names[i - 1] != nm or r == rows - 1):
                 p.setPen(_mix(col, self.dim, 0.5))
                 p.drawText(QRectF(w - name_w - 6, y, name_w, self.row_h), Qt.AlignVCenter | Qt.AlignRight,

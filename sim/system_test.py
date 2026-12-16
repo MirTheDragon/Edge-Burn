@@ -5,9 +5,11 @@ and (optionally) the benchmark, with one summary report.
     python sim/system_test.py --bench          … and the benchmark
     python sim/system_test.py --quick          small stress files, skip the slowest parts (~15 min)
     python sim/system_test.py crash stress     only the parts whose name contains one of these words
+    python sim/system_test.py --ci             for GitHub Actions: report goes to SYSTEM_TEST_<system>.md, committed
+                                               reports are left alone, the output of failed parts is printed
 
-Writes SYSTEM_TEST.md. Exits 1 if any part fails. Linux (the USB parts need pseudo-terminals); the Windows UI
-test runs separately on Windows (sim/ui_test.py).
+Writes SYSTEM_TEST.md. Exits 1 if any part fails. Runs on Linux and Windows; on Windows the parts that need a
+pseudo serial port or a memory limit (see POSIX_ONLY) are skipped and listed as such.
 """
 from __future__ import annotations
 
@@ -22,6 +24,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 PY = sys.executable
 QUICK = "--quick" in sys.argv
+CI = "--ci" in sys.argv
+WINDOWS = sys.platform == "win32"
 
 
 def checks(out: str):
@@ -42,8 +46,9 @@ def judge_ui(code, out):
     fresh = ROOT / "ui_test_out" / "UI_TEST.md"           # written by this run (the root copy is the committed one)
     if not fresh.exists() or fresh.stat().st_mtime < PART_START[0]:
         return False, "the UI test wrote no report in this run"
-    txt = fresh.read_text()
-    (ROOT / "UI_TEST.md").write_text(txt)                  # keep the committed copy current
+    txt = fresh.read_text(encoding="utf-8")
+    if not CI:
+        (ROOT / "UI_TEST.md").write_text(txt, encoding="utf-8")    # keep the committed copy current
     m = re.search(r"(\d+)/(\d+) checks passed", txt)
     return bool(m and m.group(1) == m.group(2)), m.group(0) if m else "no result line"
 
@@ -61,13 +66,13 @@ def _sim_table(txt):
 
 try:                                    # the committed failure-simulation results are the baseline
     _SIM_BASE = _sim_table(subprocess.run(["git", "show", "HEAD:SIMULATION.md"], capture_output=True,
-                                          cwd=str(ROOT), text=True).stdout)
+                                          cwd=str(ROOT)).stdout.decode("utf-8", "replace"))
 except OSError:
     _SIM_BASE = []
 
 
 def judge_failures(code, out):
-    now = _sim_table((ROOT / "SIMULATION.md").read_text()) if (ROOT / "SIMULATION.md").exists() else []
+    now = _sim_table((ROOT / "SIMULATION.md").read_text(encoding="utf-8")) if (ROOT / "SIMULATION.md").exists() else []
     if not _SIM_BASE:
         return code == 0 and bool(now), f"{len(now)} scenarios (no committed baseline to compare)"
     changed = [b.split("|")[1].strip() for b, n in zip(_SIM_BASE, now) if b != n] + \
@@ -81,7 +86,27 @@ def judge_tail(code, out):
     return code == 0, last[0][:160]
 
 
+def judge_fuzz(code, out):
+    m = re.search(r"(\d+)\s*/\s*(\d+) runs? passed", out)
+    return code == 0 and bool(m), (f"{m.group(1)}/{m.group(2)} random fault runs kept every safety rule" if m
+                                   else "no result line")
+
+
+def judge_beta(code, out):
+    m = re.search(r"(\d+)/(\d+) sessions passed", out)
+    return code == 0 and bool(m), (f"{m.group(1)}/{m.group(2)} tester sessions passed" if m else "no result line")
+
+
+# parts that can't run on Windows, and why (shown in the report instead of a result)
+POSIX_ONLY = {
+    "stress: huge files": "needs a per-process memory limit (Linux rlimit)",
+    "benchmark": "uses Linux memory accounting",
+    "suite: laser safety & watchdogs": "drives a pseudo serial port",
+}
+
 PARTS = [
+    ("static: no button passes a stray value into a command", ["signal_args_check.py"], 120, judge_tail),
+    ("suite: drawing errors never stop a job", ["paintguard_test.py"], 300, judge_checks),
     ("suite: themes", ["theme_test.py"], 300, judge_checks),
     ("suite: layers & right-click menus", ["layers_menu_test.py"], 600, judge_checks),
     ("suite: G-code stream view", ["stream_view_test.py"], 300, judge_checks),
@@ -97,6 +122,9 @@ PARTS = [
     ("end-to-end: WiFi drop and resume", ["e2e_wifi_test.py"], 600, judge_e2e),
     ("simulation: 17 failure scenarios", ["run_failures.py"], 1800, judge_failures),
     ("regression: auto order = original", ["order_equiv_test.py"], 1200, judge_checks),
+    ("blind spots: random faults on 8 kinds of controller", ["blindspot_fuzz.py", "--seeds", "24" if QUICK else "100"],
+     3600, judge_fuzz),
+    ("virtual beta testers", ["beta_testers.py"], 3600, judge_beta),
     ("crash matrix", ["crash_matrix_test.py"], 3600, judge_tail),
     ("stress: huge files", ["stress_svg_test.py"] + (["--scale", "0.05"] if QUICK else []), 7200, judge_tail),
     ("benchmark", ["benchmark.py"] + (["--quick"] if QUICK else []), 3600, lambda c, o: (c == 0, "see BENCHMARK.md")),
@@ -110,12 +138,17 @@ def main():
     rows = []
     t_all = time.monotonic()
     for name, cmd, timeout, judge in todo:
-        subprocess.run(["pkill", "-f", "tcp_sim_server"], capture_output=True)
+        if WINDOWS and name in POSIX_ONLY:
+            rows.append((name, None, "not run on Windows: " + POSIX_ONLY[name], 0))
+            print(f"SKIP  {name:<40}         {rows[-1][2]}", flush=True)
+            continue
+        if not WINDOWS:
+            subprocess.run(["pkill", "-f", "tcp_sim_server"], capture_output=True)
         t = time.monotonic()
         PART_START[0] = time.time()
         try:
             p = subprocess.run([PY, str(HERE / cmd[0])] + cmd[1:], capture_output=True, timeout=timeout, cwd=str(ROOT),
-                               env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+                               env=dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8"))
             code, out = p.returncode, p.stdout.decode(errors="replace") + p.stderr.decode(errors="replace")[-3000:]
         except subprocess.TimeoutExpired as e:
             code, out = "timeout", (e.stdout or b"").decode(errors="replace")
@@ -123,21 +156,34 @@ def main():
         rows.append((name, ok, summary, round(time.monotonic() - t)))
         print(f"{'PASS' if ok else 'FAIL'}  {name:<40} {round(time.monotonic() - t):>5} s  {summary}", flush=True)
         (HERE / "logs").mkdir(exist_ok=True)
-        (HERE / "logs" / (re.sub(r"\W+", "_", name).strip("_") + ".log")).write_text(out)
-    passed = sum(ok for _, ok, _, _ in rows)
+        (HERE / "logs" / (re.sub(r"\W+", "_", name).strip("_") + ".log")).write_text(out, encoding="utf-8")
+        if CI and not ok:                               # in CI the log is all there is to look at
+            print(f"----- output of the failed part '{name}' (last 120 lines) -----", flush=True)
+            print("\n".join(out.splitlines()[-120:]), flush=True)
+            print("----- end -----", flush=True)
+            print(f"::error title={name}::{summary}", flush=True)
+    ran = [r for r in rows if r[1] is not None]
+    passed = sum(1 for r in ran if r[1])
     L = ["# System test", "",
          f"{time.strftime('%Y-%m-%d %H:%M')} · {sys.platform} · Python {sys.version.split()[0]} · "
-         f"{passed}/{len(rows)} parts passed · {round((time.monotonic() - t_all) / 60)} min", "",
+         f"{passed}/{len(ran)} parts passed"
+         + (f", {len(rows) - len(ran)} not run on this system" if len(rows) != len(ran) else "")
+         + f" · {round((time.monotonic() - t_all) / 60)} min", "",
          "Generated by `python sim/system_test.py`. Everything runs against the simulated laser; detailed reports: "
          "[CRASH_MATRIX.md](CRASH_MATRIX.md), [STRESS_TEST.md](STRESS_TEST.md), [BENCHMARK.md](BENCHMARK.md), "
          "[SIMULATION.md](SIMULATION.md), [UI_TEST.md](UI_TEST.md); full output of each part in `sim/logs/`.", "",
          "| Part | Result | Time | |", "|---|---|---|---|"]
     for name, ok, summary, secs in rows:
-        L.append(f"| {name} | {summary} | {secs} s | {'PASS' if ok else '**FAIL**'} |")
-    if not words:
-        (ROOT / "SYSTEM_TEST.md").write_text("\n".join(L) + "\n")
-    print(f"\n{passed}/{len(rows)} parts passed")
-    return 0 if passed == len(rows) else 1
+        L.append(f"| {name} | {summary} | {secs} s | {'—' if ok is None else 'PASS' if ok else '**FAIL**'} |")
+    if CI:
+        (ROOT / f"SYSTEM_TEST_{'windows' if WINDOWS else 'linux'}.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+                f.write("\n".join(L) + "\n")
+    elif not words:
+        (ROOT / "SYSTEM_TEST.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+    print(f"\n{passed}/{len(ran)} parts passed" + (f" ({len(rows) - len(ran)} not run on this system)" if len(rows) != len(ran) else ""))
+    return 0 if passed == len(ran) else 1
 
 
 if __name__ == "__main__":

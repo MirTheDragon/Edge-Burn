@@ -3,6 +3,46 @@
 All versions so far are tested against the simulated laser; none has yet been run on a real machine. From v1.6.1 the
 installer file carries the version (`EdgeBurnSetup-1.6.1.exe`); before that it was always `EdgeBurnSetup-1.0.0.exe`.
 
+## v1.8.0 – 2026-12-16
+Found by looking for blind spots: the simulator now keeps the truth about the beam and imitates 8 kinds of
+controller firmware, a fuzzer throws random faults at the streamer, five virtual beta testers click through the
+real window, and the system test ran on Windows for the first time (GitHub Actions).
+- **The RUN button started every job as "run from line 0".** A button's click carries a true/false value, and it
+  landed in RUN's "start at line" parameter. The cut was the same, but the stream view then failed to draw the last
+  lines, and every drawing error switched the laser off: a job started with the button could stop near its end and
+  not resume. Earlier tests called the function instead of clicking. Fixed, with a static check
+  (`sim/signal_args_check.py`) that found three more harmless cases (Open, Fit, settings export / import).
+- **Drawing errors never stop a job.** An error in drawing code is logged once and the job carries on
+  (`edgeburn/paintguard.py`); before, it repeated on every frame, each time running the stop sequence, and could
+  crash Qt.
+- **Laser mode is checked before every job.** Edge Burn reads `$32` from the controller at each job start. With
+  laser mode off the job doesn't start and Edge Burn offers to switch it on: with `$32=0` the beam stays on whenever
+  the head stops, and after a PC crash nothing can switch it off.
+- **G-code files that use M3** (constant power) now ask: run with M4 instead (recommended), or as written.
+- **The focus beam switches itself off.** A console `M3 S…` with the head standing still is switched off after 5 s.
+- **Controllers that don't report their buffer** (`Bf:` missing, e.g. factory `$10=1`): every job hung at its
+  first lines. They now run, a few seconds of moves at a time.
+- **A lost line no longer goes missing silently.** If a line or a reply was lost on the way, the plate could be
+  reported finished with one move missing (99.0 % cut). The streamer now sets a checkpoint about once a second and
+  resumes from the last one: about 40 mm cut twice instead of a move skipped. A line the controller rejected is
+  never skipped on resume either (it could be, when the lines behind it had already run).
+- **A rejected line can't send the next move astray.** Right after the controller stood idle (job start, resume,
+  between batches on a controller without buffer reports) its queue is empty, so a move runs the moment it arrives.
+  If a line was rejected then, the move behind it started from the wrong place and burned 1–2 mm astray before the
+  stop arrived. The first moves after an idle now go one at a time, and a rejected line is simply sent again.
+- **Laser-on prompt:** pressing Esc in the half second after sliding the goggles on cancels cleanly (it raised an
+  error before), and the prompt takes the keyboard as soon as it opens, so Esc can't go to the window behind it.
+- **Windows, non-Western systems: the watchdog could fail instead of switching the laser off.** It wrote its log
+  in the system's code page, and its message just before the laser-off sequence contains a dash that the Japanese
+  and Korean code pages don't have; the write would have raised an error there. Every text file is now UTF-8,
+  logging can't raise, and a static check keeps it so. Export G-code had the same problem with object names.
+- **Windows:** saving a layout, preview cards and the watchdogs' files retry briefly when another program has the
+  file open (Windows refuses to replace an open file).
+- **Tests:** `sim/blindspot_fuzz.py` → [BLINDSPOTS.md](BLINDSPOTS.md), `sim/beta_testers.py` →
+  [BETA_TESTERS.md](BETA_TESTERS.md), `sim/paintguard_test.py`, `sim/signal_args_check.py`; the system test and
+  the crash matrix run on Windows and Linux on every push (`.github/workflows/system-test.yml`). Still true: no
+  version has been run on a real laser.
+
 ## v1.7.0 – 2026-12-16
 - **The laser never comes back on by itself.** Once it has been unable to burn for more than 5 s (held, a cooling
   break even in *automatic* mode, the machine stopped on its own, a stalled link, the head standing still after a

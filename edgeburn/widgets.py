@@ -6,6 +6,7 @@ from PySide6.QtGui import QPainter, QColor, QPen, QFont, QKeyEvent, QLinearGradi
 from PySide6.QtWidgets import QWidget, QSizePolicy, QDoubleSpinBox, QApplication
 
 from . import theme
+from .paintguard import guard
 
 
 class SlidePanel(QWidget):
@@ -113,6 +114,7 @@ class EdgeHandle(QWidget):
         self._press = None
         self._drag = False
 
+    @guard
     def paintEvent(self, e):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.BG3 if self.hover else theme.BG1))
@@ -165,6 +167,7 @@ class ThemePreview(QWidget):
         self.setFixedSize(self.W * 2 + 36, self.H + 58)
         self.active = "night"
 
+    @guard
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -316,6 +319,7 @@ class ThemeSwitch(QWidget):
     def hideEvent(self, e):
         self.preview.hide()
 
+    @guard
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)

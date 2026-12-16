@@ -202,6 +202,12 @@ class Streamer:
         # Last line of defence: asked before every job line that can fire the laser. If it says no (the arming
         # lapsed: the laser was off for a while), the job pauses as an interruption instead of firing.
         self.may_fire: Callable[[], bool] | None = None
+        self._no_bf_warned = False
+        self._idle_idx = 0                  # job line at which the controller last stood idle (planner empty)
+        # Count check: sync_line = every job line before it has been acknowledged, so none was lost on the way.
+        # The stream pauses for that at a path boundary at least every sync_every_s of job time.
+        self.sync_line = 0
+        self.sync_every_s = 1.0
         # never let the controller get more than this many seconds of motion ahead of the burn point: bounds how
         # much runs unsupervised after a link loss, and how much is re-traced after a position-lost recovery
         self.lookahead_s = lookahead_s
@@ -334,6 +340,8 @@ class Streamer:
         self.job_state = "running"
         self.fault = None
         self.next_idx = 0
+        self.sync_line = 0
+        self._idle_idx = 0
         self.acked = 0
         self.exec_est = 0
         self.retries = 0
@@ -384,7 +392,14 @@ class Streamer:
         there. Taking the first match never skips unburned work."""
         f = self.fault
         f.pop("entry", None)
+        if f.get("uncertain"):                 # the count was off: the position can't tell which lines ran
+            return
         lo, hi = f["resume_line"], min(f.get("max_sent", -1), len(self.job.lines) - 1)
+        if f.get("err_line") is not None:
+            # The controller rejected that line, so it was never cut — whatever ran after it. The resume point may
+            # move forward up to that line, never past it (the lines sent behind it may well have run: matching
+            # the head position against them would skip the rejected move).
+            hi = min(hi, f["err_line"] - 1)
         if hi < lo or not self.pos_trusted:
             return
         if not f.get("pos_lost"):
@@ -469,16 +484,52 @@ class Streamer:
             return False
         return j.cum_t[self.next_idx] - j.cum_t[e] > self.lookahead_s
 
+    def _sync_due(self) -> bool:
+        """Once a second of job time: wait until every line sent has been acknowledged before sending on. If a
+        line (or its 'ok') got lost on the way, that is then noticed within about a second of cutting, not at the
+        end of the job. Normally the wait is one round trip on the link (the lookahead cap keeps the controller's
+        planner shallow). Inside a path of very short moves, where even that could starve the planner, it waits
+        for the next path boundary instead."""
+        if not self.failsafe or not self.inflight or not self.sync_every_s:
+            return False
+        j, i = self.job, self.next_idx
+        if j.cum_t[i] - j.cum_t[min(self.sync_line, i)] < self.sync_every_s:
+            return False
+        if i == 0 or j.line_path[i] != j.line_path[i - 1] or j.line_path[i] < 0:
+            return True
+        return j.cum_t[min(i + 10, len(j.cum_t) - 1)] - j.cum_t[i] >= 0.2
+
+    PRIME_S, PRIME_LINES = 0.6, 8
+
+    def _priming(self, j) -> bool:
+        """May line j be sent while the line before it is still unanswered? Not if that line would start the moment
+        it arrives: were it rejected (corrupted on the way), line j would already be cutting from the wrong place
+        before a stop could reach the controller. That is the case right after the controller stood idle (job
+        start, resume, a controller without buffer reports between two batches): its planner is empty. So until
+        the line before j has at least PRIME_S of motion queued ahead of it, lines go one at a time, and a
+        rejected line is simply sent again, exactly. Runs of very short moves stop priming after PRIME_LINES:
+        there a wrong start point moves the cut by less than the moves are long."""
+        if j is None or not self.failsafe or self.job is None or self.job_state != "running":
+            return False
+        t = self.job.cum_t
+        i0 = min(self._idle_idx, j)
+        if j <= i0 or t[j - 1] - t[i0] >= self.PRIME_S:
+            return False
+        return j - i0 < self.PRIME_LINES or t[min(j + 1, len(t) - 1)] - t[j] >= 0.02
+
     def _pump(self):
         if not self.link_up or self.reconnect_stage != "ready":
             return
         if self.flush_stage in ("holding", "flushing"):
             return
         now = self.clock()
+        if self.job_state == "running" and self.job and not self.inflight and not self.queue:
+            self.sync_line = self.next_idx                  # everything sent so far has been acknowledged
         while True:
             if not self.queue:
                 if (self.job_state == "running" and self.job and self.next_idx < len(self.job.lines)
-                        and not self.sync_wait and not self._ahead_too_far() and not self.cool_state):
+                        and not self.sync_wait and not self._ahead_too_far() and not self.cool_state
+                        and not self._sync_due()):
                     if self._cool_due():
                         self.cool_state = "draining"
                         self.on_event("cooling", {"phase": "draining"})
@@ -498,7 +549,7 @@ class Streamer:
             line, j = self.queue[0]
             n = len(line) + 1
             if self.inflight:
-                if self.safe_mode and j is not None:
+                if (self.safe_mode or self._priming(j)) and j is not None:
                     break
                 if sum(x[0] for x in self.inflight) + n > self._cap():
                     break
@@ -572,7 +623,8 @@ class Streamer:
             code = self._code(line)
             msg = f"{line} {GRBL_ERRORS.get(code, '')} ← '{txt}'"
             if j is not None and self.job_state == "running":
-                if self.failsafe and self.safe_mode and self.retries < 2:
+                behind = any(x[1] is not None for x in self.inflight)
+                if self.failsafe and (self.safe_mode or not behind) and self.retries < 2:
                     # nothing after this line was sent, so re-sending it is exact
                     self.retries += 1
                     self.on_log(msg + f"  → resending (retry {self.retries})", "err")
@@ -689,8 +741,10 @@ class Streamer:
 
         # ---- executing-line snapshot (frozen once a fault has happened)
         if self.job_state == "running" and self.job:
-            self._estimate_exec(bf)
+            self._estimate_exec(bf, idle)
             self.last_run_wpos = (st["wpos"][0], st["wpos"][1])
+            if idle and not self.inflight and not self.queue and (not bf or bf[0] >= self.planner_size):
+                self._idle_idx = self.next_idx          # planner empty: the next moves run the moment they arrive
 
         if self.failsafe and bf and self.rx_total:
             used = self.rx_total - bf[1]
@@ -714,6 +768,17 @@ class Streamer:
                                 err_line=oldest, hold=False, flush=True)
                 else:
                     self.inflight.clear()
+        elif self.failsafe and not bf and self.sync_wait and idle and now - self.last_ok > 1.0:
+            # controllers that don't report their buffers: idle for a second means the buffer has drained
+            self.inflight.clear()
+            self.sync_wait = False
+            self.on_log("buffer re-synchronised", "info")
+        elif (self.failsafe and not bf and self.inflight and idle and self.job_state == "running"
+              and poll_t > self.inflight[0][3] + 0.05 and now - self.last_ok > 1.5):
+            # same check for controllers that don't report their buffers: idle, yet replies are owed
+            oldest = next((x[1] for x in self.inflight if x[1] is not None), None)
+            self._fault("ack_lost", "controller idle with acks outstanding (lost data)",
+                        err_line=oldest, hold=False, flush=True)
 
         # ---- fault flow: wait for hold to complete, then flush with a soft reset
         if self.flush_stage == "holding":
@@ -733,13 +798,20 @@ class Streamer:
         self.on_status(st)
         self._pump()
 
-    def _estimate_exec(self, bf):
+    def _estimate_exec(self, bf, idle=False):
         job = self.job
         m = job.motion_prefix[self.acked]
         if bf:
             used = max(0, self.planner_size - bf[0])
+        elif idle:
+            used = 0                                           # no Bf, but Idle: everything acknowledged has run
         else:
             used = self.planner_size + 1                       # no Bf: assume planner full (conservative)
+            if not self._no_bf_warned and self.acked > 30:
+                self._no_bf_warned = True
+                self.on_log("this controller doesn't report its buffer state (Bf in the status report, $10): Edge "
+                            "Burn can't see how far ahead it is, so it sends a few seconds of moves at a time. "
+                            "Expect short pauses on long lines.", "err")
         if used == 0:
             self.exec_est = self.acked
             return
@@ -754,6 +826,13 @@ class Streamer:
         idx = self.exec_est
         if err_line is not None:
             idx = min(idx, err_line)
+        uncertain = kind == "ack_lost"
+        if uncertain:
+            # The count is off by one: a reply was lost, or a whole line was (then one move was skipped, and every
+            # reply since has been matched to the wrong line). The two can't be told apart, so go back to the
+            # last point where the count was known to be right and cut again from there.
+            idx = min(idx, self.sync_line)
+            detail += " — a reply or a move was lost on the way; resume cuts the last moves again so nothing is skipped"
         self.queue = deque(q for q in self.queue if q[1] is None)
         if self.link_up and self.failsafe:
             if hold:
@@ -770,7 +849,8 @@ class Streamer:
         self.fault = {"kind": kind, "detail": detail, "resume_line": idx, "resume_path": pid, "shape": shape,
                       "done": done, "t": self.clock(), "max_sent": self.next_idx - 1,
                       "last_pos": self.last_run_wpos, "pos_lost": not self.pos_trusted,
-                      "acked": self.acked, "flushed_early": bool(self.link_up and self.failsafe and hold)}
+                      "acked": self.acked, "flushed_early": bool(self.link_up and self.failsafe and hold),
+                      "uncertain": uncertain, "err_line": err_line}
         self.on_log(f"FAULT [{kind}] {detail} — resume point: path {pid} ({shape}), "
                     f"{done * 100:.0f}% of job", "err")
         self.on_event("fault", dict(self.fault))

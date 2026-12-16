@@ -516,9 +516,13 @@ for k, v in timing.items():
                      f"{s[-1]:.1f} |")
 lines += ["", "A frame budget of 16.7 ms is 60 fps. These numbers come from software rendering in a headless "
               "test VM (no GPU), so a Windows desktop will normally be faster."]
-open(os.path.join(OUT, "UI_TEST.md"), "w").write("\n".join(lines) + "\n")
+open(os.path.join(OUT, "UI_TEST.md"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
 print("\n".join(lines[-12:]))
 mp4 = os.path.join(OUT, "ui_test.mp4")
-subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", "25", "-i", os.path.join(frames_dir, "f%05d.jpg"),
-                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "24", mp4])
-print("video:", mp4, "frames:", nframe[0])
+import shutil as _sh
+if _sh.which("ffmpeg"):                                   # the video is a nicety; the report above is the result
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", "25", "-i", os.path.join(frames_dir, "f%05d.jpg"),
+                    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "24", mp4])
+    print("video:", mp4, "frames:", nframe[0])
+else:
+    print("no ffmpeg here: video skipped; frames:", nframe[0])

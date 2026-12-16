@@ -27,11 +27,13 @@ from .gcode import compile_job
 from .gcode_import import load_gcode, EXTS as GC_EXTS, PRESET as GC_PRESET
 from .grbl import Grbl
 from .protocol import RT_HOLD, RT_RESUME
+import re as _re
+_M3_RE = _re.compile(r"(?<![A-Za-z0-9])[Mm]0*3(?![0-9])")
 from .transport import endpoint_label
 from .dialogs import PresetDialog, GrblSettingsDialog, AppSettingsDialog, ProfilesDialog, FaultDialog, AlignDialog
 from .numpad import NumpadJog
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 
 class ShapeTree(QTreeWidget):
@@ -65,6 +67,10 @@ class MainWindow(QMainWindow):
         # is busy, every Qt call the UI thread makes can wait that long to get it back. 1 ms keeps the window,
         # the streamer and the watchdog heartbeat responsive.
         _sys.setswitchinterval(0.001)
+        # a drawing error is logged once and never stops a job (see paintguard); tell the user where to look
+        from . import paintguard as _pg
+        _pg.on_error = lambda name, last: QTimer.singleShot(0, lambda: self.log(
+            f"drawing error in {name}: {last} — details in crash.log; the job is not affected", "err"))
         # The importer accepts groups nested up to MAX_DEPTH deep, so every tree walk in the app (layers, colours,
         # visibility) must cope with that too. Python 3.12+ guards the C stack separately, so this only allows
         # deeper pure-Python recursion.
@@ -289,7 +295,7 @@ class MainWindow(QMainWindow):
         self.file_le.setPlaceholderText("no file — File ▸ Open SVG")
         g.addWidget(self.file_le, 1, 1, 1, 4)
         ob = QPushButton("Open")
-        ob.clicked.connect(self.open_svg)
+        ob.clicked.connect(lambda: self.open_svg())
         g.addWidget(ob, 1, 5)
 
         g.addWidget(self._cap("JOB"), 2, 0)
@@ -306,7 +312,7 @@ class MainWindow(QMainWindow):
         self.run_btn = QPushButton("▶ Run")
         self.run_btn.setProperty("kind", "run")
         self.run_btn.setProperty("accent", True)
-        self.run_btn.clicked.connect(self.run_job)
+        self.run_btn.clicked.connect(lambda: self.run_job())      # clicked carries a bool: never into start_line
         g.addWidget(self.run_btn, 2, 5)
         g.setColumnStretch(1, 1)
         L.addLayout(g)
@@ -573,7 +579,7 @@ class MainWindow(QMainWindow):
             self.machine_btns.append(b)
         fit = QPushButton("FIT")
         fit.setProperty("tool", True)
-        fit.clicked.connect(self.canvas.fit)
+        fit.clicked.connect(lambda: self.canvas.fit())
         tb.addWidget(fit)
         self.preview_btn = QPushButton("PREVIEW")
         self.preview_btn.setProperty("tool", True)
@@ -592,7 +598,7 @@ class MainWindow(QMainWindow):
             tb.addWidget(b)
         self.run2.setProperty("accent", True)
         self.stop_btn.setProperty("accent", True)
-        self.run2.clicked.connect(self.run_job)
+        self.run2.clicked.connect(lambda: self.run_job())
         self.pause_btn.setCheckable(True)
         self.pause_btn.toggled.connect(self._hold)
         self.stop_btn.clicked.connect(self.stop_job)
@@ -1593,7 +1599,7 @@ class MainWindow(QMainWindow):
             return
         if not Path(fn).suffix:
             fn += ".gcode" if flt.startswith("G-code (*.gcode)") else ".nc"
-        Path(fn).write_text("\n".join(self.job.lines) + "\n", newline="\r\n")
+        Path(fn).write_text("\n".join(self.job.lines) + "\n", newline="\r\n", encoding="utf-8")   # (object names in comments)
         self.log(f"Exported {len(self.job.lines)} lines, {self.sb_time.text()} → {fn}", "info")
         self.statusBar().showMessage(f"Exported {os.path.basename(fn)}", 6000)
 
@@ -1781,6 +1787,7 @@ class MainWindow(QMainWindow):
         self.custom_bar.update_state(on, False)
         if on != getattr(self, "_was_connected", False):
             self._was_connected = on
+            self.laser_mode = None                     # a new connection: whatever was read before is void
             self._sound("connect" if on else "disconnect")
         for b in self.machine_btns + [self.run_btn, self.run2, self.pause_btn, self.stop_btn]:
             b.setEnabled(on)
@@ -1991,6 +1998,8 @@ class MainWindow(QMainWindow):
     def run_job(self, start_line: int | None = None, start_label: str = ""):
         """Run the job; start_line (a line of the comment-free program) starts part-way, like LaserGRBL's
         "run from position": the laser travels there dark, restores power/feed and carries on."""
+        if isinstance(start_line, bool):          # a button's clicked(bool) must never be read as a line number
+            start_line = None
         if not self.grbl.is_open():
             return
         if self.grbl.job_running or self.grbl.st.job_state == "fault":
@@ -2013,6 +2022,50 @@ class MainWindow(QMainWindow):
             if pid is None:
                 QMessageBox.information(self, "Run from here", "Nothing left to burn after that point.")
                 return
+        # --- machine-side safety: the beam must go dark by itself when the head stops (laser mode + M4) ---
+        # Ask the controller now: the value read at connect time can be stale ($32 typed in the console, a
+        # settings reset, another program, a different machine on the same port).
+        if self._fresh_laser_mode() is None:
+            r = QMessageBox.question(
+                self, "Laser mode unknown",
+                "The controller didn't answer the settings request ($$), so Edge Burn can't tell whether laser mode "
+                "($32) is on. If it is off, the beam stays on whenever the head stops.\n\n"
+                "Run anyway? Only if you know laser mode is on.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r != QMessageBox.Yes:
+                self.log("job not started: laser mode ($32) could not be read", "err")
+                return
+        if self.laser_mode is False:
+            r = QMessageBox.question(
+                self, "Laser mode is off",
+                "The controller's laser mode is off ($32=0). Then the beam stays on whenever the head stops: at a "
+                "pause, a lost connection or a PC crash it keeps burning one spot, and nothing on this PC can stop "
+                "it once the connection is gone.\n\nEdge Burn doesn't run jobs like that.\n\n"
+                "Switch laser mode on now ($32=1)?", QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if r == QMessageBox.Yes:
+                self.grbl.send("$32=1")
+                self.grbl.read_settings()
+                self.log("laser mode switched on ($32=1) — press RUN again", "info")
+            else:
+                self.log("job not started: laser mode is off ($32=0)", "err")
+            return
+        m3_as_written = False
+        if self.gcode is not None and any(_M3_RE.search(ln) for ln in prog.lines):
+            r = QMessageBox.question(
+                self, "Constant power (M3)",
+                "This G-code file switches the laser on with M3 (constant power). With M3 the beam stays on at "
+                "full power if the head stops because the stream is interrupted (PC crash, cable, WiFi): it keeps "
+                "burning one spot.\n\nEdge Burn's own jobs use M4, which goes dark when the head stops.\n\n"
+                "Yes: run it with M4 instead (recommended)\nNo: run it as written, with M3",
+                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
+            if r == QMessageBox.Cancel:
+                return
+            if r == QMessageBox.Yes:
+                prog.lines = [_M3_RE.sub("M4", ln) for ln in prog.lines]
+                self.log("running the file with M4 (dynamic power) instead of M3", "info")
+            else:
+                m3_as_written = True
+                self.log("running the file as written with M3 (constant power): the beam stays on if the head "
+                         "stops — stay at the machine", "err")
         pm = self.preset_map()
         opens = [] if self.gcode is not None else \
             [s.name for s in self.shapes if s.open_count() and pm[s.preset].mode != "skip"]
@@ -2025,6 +2078,8 @@ class MainWindow(QMainWindow):
         if start_label:
             summary = f"  ▶ starting from {start_label}\n" + summary
         warn = f"\n\n⚠ {len(opens)} shape(s) have open paths." if opens else ""
+        if m3_as_written:
+            warn += "\n⚠ Constant power (M3): the beam stays on if the head stops. Stay at the machine."
         if self.canvas.out_ids:
             warn += f"\n⚠ {len(self.canvas.out_ids)} object(s) go outside the bed (you chose Continue)."
         bf = "" if self.grbl.st.status.get("bf") else \
@@ -2042,6 +2097,18 @@ class MainWindow(QMainWindow):
         self._last_progress = (0, len(prog.lines))
         self.pause_btn.setChecked(False)
         self._stream_run_start(prog)
+
+    def _fresh_laser_mode(self):
+        """Read $32 from the controller now (up to 2.5 s). True / False, or None if it didn't answer."""
+        from PySide6.QtCore import QEventLoop
+        from PySide6.QtWidgets import QApplication
+        self.laser_mode = None
+        self.grbl.read_settings()
+        end = time.monotonic() + 2.5
+        while self.laser_mode is None and time.monotonic() < end and self.grbl.is_open():
+            QApplication.processEvents(QEventLoop.ExcludeUserInputEvents, 30)
+            time.sleep(0.004)
+        return self.laser_mode
 
     def _prog_index(self, job_line: int) -> int:
         """Line number in the job text (1-based, as exported) → index in the comment-free program."""
@@ -2126,8 +2193,9 @@ class MainWindow(QMainWindow):
         job = self.job
         if exact:
             si = [s for ln, s in zip(job.lines, job.line_si) if ln.split(";")[0].strip()]
-            self.stream.load(prog.lines, si, self._job_colors()[0] if job is self.job else [theme.style_color(c) for c in job.shape_colors], job.shape_names)
-            return
+            if len(si) == len(prog.lines):          # otherwise it is a "run from here" program: match by toolpath
+                self.stream.load(prog.lines, si, self._job_colors()[0], job.shape_names)
+                return
         by_name = {}
         for i, nm in enumerate(job.shape_names):
             by_name.setdefault(nm.rsplit(" [", 1)[0], i)
@@ -2135,7 +2203,7 @@ class MainWindow(QMainWindow):
         for pid in prog.line_path:
             name = prog.paths[pid].shape if 0 <= pid < len(prog.paths) else ""
             si.append(by_name.get(name, -1))
-        self.stream.load(prog.lines, si, self._job_colors()[0] if job is self.job else [theme.style_color(c) for c in job.shape_colors], job.shape_names)
+        self.stream.load(prog.lines, si, self._job_colors()[0], job.shape_names)
 
     def _stream_run_start(self, prog):
         self._stream_load_program(prog, exact=True)

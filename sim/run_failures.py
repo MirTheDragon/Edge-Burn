@@ -373,7 +373,7 @@ def write_report(rows, job, baseline):
         L.append("```")
         L += res["edge"]["events"][:14] or ["(no events)"]
         L.append("```")
-    with open(out, "w") as f:
+    with open(out, "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
     print("report:", out)
 

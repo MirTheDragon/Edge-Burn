@@ -397,8 +397,8 @@ def export_svg(filename: str, shapes: list[Shape], doc: Doc, presets: dict, bed_
     tmp = filename + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
-    import os
-    os.replace(tmp, filename)
+    from .fsutil import replace
+    replace(tmp, filename)
 
 
 def next_name(path: str) -> str:

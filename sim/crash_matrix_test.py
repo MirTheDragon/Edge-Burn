@@ -2,7 +2,8 @@
 every way we know of. For each case the simulated controller tells us how long the laser kept burning after
 the fault, which safety layer switched it off, and what state the machine was left in.
 
-    python sim/crash_matrix_test.py                 all scenarios (Linux; ~10 min)
+    python sim/crash_matrix_test.py                 all scenarios (~10 min; on Windows the WiFi ones — the USB
+                                                    cases need a pseudo serial port, which Windows doesn't have)
     python sim/crash_matrix_test.py kill9 sigstop   only scenarios whose id contains one of these words
     python sim/crash_matrix_test.py --list          show the table
 
@@ -23,16 +24,18 @@ from __future__ import annotations
 import json
 import os
 import pathlib
-import signal
+import queue
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 from crash_faults import KINDS                                           # noqa: E402
+import _plat                                                             # noqa: E402
 
 PY = sys.executable
 USB_EXCL_GAP = ("USB + completely frozen app: the port stays locked to the frozen app, so the watchdog process "
@@ -81,12 +84,24 @@ WINDOW_S = 9.0           # how long we watch after the fault (freezes: until aft
 
 
 def sim_state(ev):
-    for _ in range(40):
-        try:
-            return json.load(open(ev))
-        except (OSError, ValueError):
-            time.sleep(0.02)
-    return {}
+    return _plat.read_json(ev, 40)
+
+
+def _end_helpers(home):
+    """End the watchdog processes a scenario left behind (found through their run folder), so one scenario can't
+    act on the next one's simulator."""
+    run = os.path.join(home, ".edge_burn", "run")
+    if not os.path.isdir(run):
+        return
+    for d in os.listdir(run):
+        for f in ("wd-A.json", "wd-B.json"):
+            try:
+                with open(os.path.join(run, d, f)) as fh:
+                    pid = int(json.load(fh).get("pid", 0))
+                if pid > 1:                                  # never 0 or -1: those mean "every process"
+                    _plat.hard_kill(pid)
+            except (OSError, ValueError, OverflowError):
+                pass
 
 
 def run(sc: dict, port: int) -> dict:
@@ -119,7 +134,7 @@ def run(sc: dict, port: int) -> dict:
                     pass
     env = dict(os.environ, EB_TEST_HOME=home, EB_JOB_TIMEOUT="40", EB_FAULT_AFTER="1.0",
                EB_FREEZE_S=str(FREEZE_S), QT_QPA_PLATFORM="offscreen", EB_SERIAL_NAME_FILE=namef,
-               EB_JOB_SPEED="1500", HOME=home)
+               EB_JOB_SPEED="1500", HOME=home, USERPROFILE=home)
     pre = None
     if sc.get("user") == "nobody":
         def pre():                                                     # noqa: F811
@@ -127,23 +142,25 @@ def run(sc: dict, port: int) -> dict:
             os.setuid(65534)
     child = subprocess.Popen([PY, str(HERE / "_stress_child.py"), "job", ev, burns,
                               str(port if sc["link"] == "wifi" else 0), "--fault", sc["fault"]],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, preexec_fn=pre,
-                             cwd=str(ROOT))
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd=str(ROOT),
+                             **({"preexec_fn": pre} if pre else {}))
+    lines_q: queue.Queue = queue.Queue()                # the child's JSON lines, read on a thread (works the same
+                                                        # on Windows, where a pipe can't be made non-blocking)
+    def _reader():
+        for raw in child.stdout:
+            lines_q.put(raw)
+    threading.Thread(target=_reader, daemon=True).start()
     phases: dict[str, dict] = {}
     t_fault = None
     fault_wall = None
     deadline = time.monotonic() + 90
-    os.set_blocking(child.stdout.fileno(), False)
-    buf = b""
     woke_at = None
     while time.monotonic() < deadline:
-        try:
-            chunk = child.stdout.read() or b""
-        except (OSError, ValueError):
-            chunk = b""
-        buf += chunk
-        while b"\n" in buf:
-            line, buf = buf.split(b"\n", 1)
+        while True:
+            try:
+                line = lines_q.get_nowait()
+            except queue.Empty:
+                break
             try:
                 d = json.loads(line)
             except ValueError:
@@ -158,7 +175,7 @@ def run(sc: dict, port: int) -> dict:
         if fault_wall is not None:
             since = time.monotonic() - fault_wall
             if sc["fault"] == "sigstop_cont" and woke_at is None and since >= 8.0:
-                child.send_signal(signal.SIGCONT)
+                _plat.resume(child.pid)
                 woke_at = sim_state(ev).get("now")
             window = WINDOW_S + (FREEZE_S if sc["fault"].startswith("freeze") else 0) + \
                 (8.0 if sc["fault"] == "sigstop_cont" else 0) + \
@@ -172,15 +189,15 @@ def run(sc: dict, port: int) -> dict:
     st = sim_state(ev)
     wlog = os.path.join(home, ".edge_burn", "watchdog.log")      # read before we end the app ourselves
     clog = os.path.join(home, ".edge_burn", "crash.log")
-    wtxt = open(wlog).read() if os.path.exists(wlog) else ""
-    ctxt = open(clog).read() if os.path.exists(clog) else ""
+    wtxt = open(wlog, errors="replace").read() if os.path.exists(wlog) else ""
+    ctxt = open(clog, errors="replace").read() if os.path.exists(clog) else ""
     if alive:
-        child.send_signal(signal.SIGCONT)
+        _plat.resume(child.pid)
         child.kill()
     child.wait(timeout=10)
+    _end_helpers(home)
     time.sleep(0.3)
-    sim.terminate()
-    sim.wait(timeout=5)
+    _plat.end_quietly(sim)
     # ---------------------------------------------------------------- what happened
     r = {"id": sc["id"], "fault": sc["fault"], "link": sc["link"], "user": sc.get("user", "root"),
          "setup_ok": t_fault is not None, "alive_after": alive}
@@ -294,6 +311,10 @@ def main():
             print(f"{sc['id']:<26} {KINDS[sc['fault']]}")
         return 0
     todo = [sc for sc in SCENARIOS if not args or any(a in sc["id"] for a in args)]
+    if _plat.WINDOWS:
+        skipped = [sc["id"] for sc in todo if sc["link"] == "usb"]
+        todo = [sc for sc in todo if sc["link"] != "usb"]
+        print(f"Windows: {len(skipped)} USB scenarios skipped (no pseudo serial port here); {len(todo)} WiFi scenarios run")
     res_file = HERE / "crash_matrix_results.json"
     prev = {}
     if res_file.exists():
@@ -309,9 +330,11 @@ def main():
         rows.append((sc, r, ok, why))
         print(f"{'PASS' if ok else 'FAIL'}  {sc['id']:<26} dark {r.get('dark_after_s', '—'):>5} s  "
               f"by {r.get('switched_off_by', '—'):<40} {'; '.join(why)}", flush=True)
-    if not args:
-        (ROOT / "CRASH_MATRIX.md").write_text(report(rows, prev))
+    if not args and not _plat.WINDOWS:                  # the committed report is the full (Linux) matrix
+        (ROOT / "CRASH_MATRIX.md").write_text(report(rows, prev), encoding="utf-8")
         json.dump([r for _, r, _, _ in rows], open(res_file, "w"), indent=1)
+    elif not args:
+        (ROOT / "CRASH_MATRIX_windows.md").write_text(report(rows, prev), encoding="utf-8")
     failed = [sc["id"] for sc, _, ok, _ in rows if not ok]
     print(f"\n{len(rows) - len(failed)}/{len(rows)} scenarios passed" + (f"; failed: {', '.join(failed)}" if failed else ""))
     return 1 if failed else 0

@@ -6,6 +6,7 @@ order mode, with and without "engrave first". Also shows the speed-up.
 """
 import glob
 import os
+import tempfile
 import random
 import sys
 import time
@@ -28,7 +29,7 @@ def rect(x, y, w, h):
 
 
 sets = []
-small = os.path.join(os.environ.get("TMPDIR", "/tmp"), "edgeburn_huge_0.01")
+small = os.path.join(tempfile.gettempdir(), "edgeburn_huge_0.01")
 if not os.path.isdir(small):
     make_huge_svgs.make(small, 0.01)
 files = [os.path.join(HERE, "test_plate.svg")] + sorted(glob.glob(os.path.join(HERE, "ui_project", "*.svg"))) + \

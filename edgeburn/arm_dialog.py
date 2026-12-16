@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushB
                                QFrame)
 
 from . import theme
+from .paintguard import guard
 
 class GogglesSlider(QWidget):
     """Drag the goggles onto her face. Only a mouse drag that ends on the eyes arms the laser.
@@ -37,6 +38,10 @@ class GogglesSlider(QWidget):
         self.anim = QVariantAnimation(self)
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
         self.anim.valueChanged.connect(self._set_t)
+        self._confirm_t = QTimer(self)                  # owned by this widget: it dies with the prompt
+        self._confirm_t.setSingleShot(True)
+        self._confirm_t.setInterval(420)
+        self._confirm_t.timeout.connect(self._confirm)
 
     # geometry ------------------------------------------------------------
     def _scale(self):
@@ -99,9 +104,14 @@ class GogglesSlider(QWidget):
         if self.t >= 0.93:
             self.locked = True
             self._animate(1.0, 160)
-            QTimer.singleShot(420, self.armed.emit)
+            self._confirm_t.start()                     # confirm once the goggles have settled
         else:
             self._animate(0.0, 380)                     # not on the eyes: slides back, nothing happens
+
+    def _confirm(self):
+        # The prompt may have been closed (Esc, window close) while the goggles settled: then nothing is confirmed.
+        if self.locked and self.isVisible():
+            self.armed.emit()
 
     def keyPressEvent(self, e):
         e.ignore()
@@ -118,6 +128,7 @@ class GogglesSlider(QWidget):
         self._animate(0.0, 200)
 
     # drawing ---------------------------------------------------------------
+    @guard
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -218,6 +229,13 @@ class ArmDialog(QDialog):
         self.cancel.clicked.connect(self.reject)
         row.addWidget(self.cancel)
         lay.addLayout(row)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        # take the keyboard at once, so Esc cancels this prompt and can't go to a shortcut of the window behind it
+        self.raise_()
+        self.activateWindow()
+        self.setFocus(Qt.ActiveWindowFocusReason)
 
     def keyPressEvent(self, e):
         # no keyboard way to arm: Enter / Return / Space do nothing; Esc cancels (laser off)

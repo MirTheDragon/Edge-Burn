@@ -58,6 +58,27 @@ Edge Burn treats the laser as deadly, so it never restarts after a pause without
 - After a freeze, Edge Burn stops the job before it streams anything more (see the table below).
 `sim/rearm_test.py` tests every one of these against the simulated laser, measuring every burned segment.
 
+### The beam must go dark when the head stops
+If the PC dies or the cable is pulled, nothing on the PC can act. Then only the machine itself keeps things safe:
+with GRBL **laser mode** on (`$32=1`) and the laser switched on with `M4`, the beam is off whenever the head isn't
+moving. Two things break that, and Edge Burn checks both before every job:
+- **Laser mode is off (`$32=0`).** Edge Burn asks the controller for `$32` at every job start, not only when it
+  connects: the value can change behind its back (a `$32=0` typed in the console, a settings reset, another
+  program). If laser mode is off, the job doesn't start. Edge Burn offers to switch it on (`$32=1`); press RUN again
+  afterwards. If the controller doesn't answer the settings request, it asks, and the default answer is No.
+- **A G-code file from another program uses `M3`** (constant power). With `M3` the beam stays on at full power when
+  the head stops. Edge Burn asks: run the file with `M4` instead (recommended), or as written. As written, the
+  laser-on prompt carries a warning, and you should stay at the machine.
+- **The focus beam.** `M3 S…` typed in the console lights the beam with the head standing still; that is what it is
+  for. Edge Burn switches it off again (`M5`) after 5 s, and the next laser command needs the prompt.
+
+The simulator measures this with a ground-truth beam model (how long the beam is on while the head stands still):
+
+| Job | PC dies / cable pulled | Link stalls 9 s | 1 s hiccup |
+|---|---|---|---|
+| Edge Burn job (`M4`), laser mode on | 0 s | 0 s | 0 s |
+| File with `M3`, or any job with laser mode off | **stays on** until the controller is reset | about 7 s | 0 s |
+
 ### What the prompt guards
 Every line goes through one choke point before it reaches the laser:
 - While a job runs, laser commands typed in the console are **refused** (the job owns the laser).
@@ -75,7 +96,7 @@ Every line goes through one choke point before it reaches the laser:
 | Edge Burn **crashes** or is **killed** | a **pair of watchdog processes** (A and B) started with Edge Burn, reading a heartbeat Edge Burn writes into a small shared file | when Edge Burn's process ends during a job, or the heartbeat stops for 4 s, the first of the two opens its own connection to the laser (USB or WiFi) and sends the same stop sequence, retrying for up to 20 s; the other takes over if that one dies midway | about 0.2 s |
 | Edge Burn **freezes completely** (every thread stops, or it hangs inside native code) | the watchdog pair | the heartbeat stops: after 4 s they send the stop sequence. Over USB that only works once the frozen app lets go of the port (Windows locks COM ports to one program), so there the machine side below ends burning, and Edge Burn stops the job the moment it wakes up | under 5 s |
 | A **watchdog process** is killed or crashes | its partner, and Edge Burn | the partner starts a new one within half a second, even while Edge Burn is frozen; Edge Burn does too (from its window and from its watchdog thread). The new one reads the running job from the shared heartbeat | — |
-| An **unhandled error** in Edge Burn during a job | the error handler | sends the stop sequence before showing the error | immediately |
+| An **unhandled error** in Edge Burn during a job | the error handler | sends the stop sequence before showing the error. Errors in *drawing* code are the exception: they are logged once and the job carries on, because the code that controls the laser hasn't failed | immediately |
 | Windows **shuts down / logs off** | the app's session-end hook | laser off before Windows ends the process | immediately |
 | The laser reports it's **on with no job running** | the idle monitor (reads the `A:S`/`A:C` field of GRBL's status) | sends `M5` and tells you | under 2 s |
 | The **PC dies** outright, or the cable is pulled | nothing on the PC can act | GRBL **laser mode** (`$32=1`): the beam is off whenever the head stops; Edge Burn never queues more than about 3 s of moves and splits burn moves into pieces of at most 1 s. (G-code files from other programs run as written: a long move in one of those runs to its end) | about 3 s |
@@ -101,6 +122,17 @@ These protect the cut itself rather than the beam:
   1 s are split, so one long line can't break this). That bounds what runs
   unsupervised after a dropout.
 - **Clean stop:** on an error or alarm, Edge Burn holds, waits for the head to stop, resets, and never skips a line.
+  A line the controller rejected was never cut, so resume starts at that line, whatever ran after it.
+- **One at a time after an idle:** when the controller has stood idle its queue is empty and a move runs the
+  moment it arrives. The first moves after that go one at a time, so a line rejected there (corrupted on the way)
+  is simply sent again; the move behind it can't start from the wrong place.
+- **Count checkpoints:** about once a second of job time the streamer lets the controller answer every line sent
+  so far. If a reply or a whole line is then lost on the way (the count is off by one and the two can't be told
+  apart), resume goes back to the last checkpoint and cuts the last moves again: about 40 mm twice in the test,
+  instead of one move silently missing from a plate reported as finished.
+- **Controllers that don't report their buffer** (`Bf:` missing from the status report: `$10` without bit 1, some
+  firmware builds): Edge Burn sends a few seconds of moves at a time and waits for the machine to catch up. Jobs
+  run, with short pauses on long lines, and the console says so once. Set `$10=3` if your controller allows it.
 - **Position check:** if the controller was reset (power glitch, USB auto-reset), resume waits for homing or your
   confirmation of the position.
 - **Exact resume:** the head travels back to where it stopped with the laser off, restores power and speed, and

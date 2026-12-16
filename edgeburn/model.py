@@ -81,14 +81,14 @@ DEFAULT_APP = {
 def load_app() -> dict:
     cfg = json.loads(json.dumps(DEFAULT_APP))
     try:
-        cfg.update(json.loads(APP_FILE.read_text()))
+        cfg.update(json.loads(APP_FILE.read_text(encoding="utf-8")))
     except Exception:
         pass
     if not cfg["profiles"]:
         prof = default_profile(bed_w=float(cfg.get("bed_w", 400.0)), bed_h=float(cfg.get("bed_h", 400.0)))
         prof["s_max"] = int(cfg.get("s_max", 1000))
         try:
-            legacy = json.loads(PRESET_FILE.read_text())
+            legacy = json.loads(PRESET_FILE.read_text(encoding="utf-8"))
             if legacy:
                 prof["presets"] = legacy
         except Exception:
@@ -103,7 +103,7 @@ def load_app() -> dict:
 def save_app(cfg: dict) -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     tmp = APP_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, indent=2))
+    tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     tmp.replace(APP_FILE)
 
 
@@ -562,12 +562,12 @@ def auto_order(shapes: list[Shape], presets: dict[str, Preset], mode: str = "bot
 # --------------------------------------------------------------------------- project files
 def save_project(path: str, shapes: list[Shape], doc=None) -> None:
     Path(path).write_text(json.dumps({"format": "edgeburn/2", "shapes": [s.to_dict() for s in shapes],
-                                      "doc": doc.to_dict() if doc else None}))
+                                      "doc": doc.to_dict() if doc else None}), encoding="utf-8")
 
 
 def load_project(path: str):
     from .doc import Doc
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     shapes = [Shape.from_dict(d) for d in data["shapes"]]
     doc = Doc.from_dict(data["doc"]) if data.get("doc") else Doc()
     doc.sync([s.id for s in shapes])

@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import pathlib
-import resource
 import sys
 import tempfile
 import time
@@ -20,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
+import _plat                                                    # noqa: E402
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 home = os.environ.get("EB_TEST_HOME") or tempfile.mkdtemp()
 os.environ["HOME"] = home
@@ -29,7 +29,7 @@ pathlib.Path.home = classmethod(lambda c: pathlib.Path(home))
 
 
 def out(**kw):
-    kw["rss_peak_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
+    kw["rss_peak_mb"] = _plat.peak_rss_mb()
     print(json.dumps(kw), flush=True)
 
 

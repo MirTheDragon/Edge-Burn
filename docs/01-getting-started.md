@@ -12,7 +12,7 @@
 No Python or other software is needed. The installer contains everything.
 
 ## Installing
-1. Run **`EdgeBurnSetup-1.7.0.exe`**.
+1. Run **`EdgeBurnSetup-1.8.0.exe`**.
 2. **Welcome page:** the Edge Burn logo panel and a short description. Click **Next**.
 3. **Install location:** the default is `C:\Program Files\Edge Burn`. Any folder works.
 4. **Options:**

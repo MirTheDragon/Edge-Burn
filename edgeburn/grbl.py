@@ -295,7 +295,7 @@ class Grbl(QObject):
         able = state.startswith(("Run", "Jog")) and (self._manual_laser or (job and not self.held
                                                                               and not self.st.cool_state))
         now = time.monotonic()
-        if able or not (self.armed or job):
+        if able or not (self.armed or job or self._manual_laser):
             self._dark_since = None
             return
         if self._dark_since is None:
@@ -308,7 +308,11 @@ class Grbl(QObject):
         if job and (self.held or state.startswith(("Hold", "Door"))):
             self.st._fault("paused", f"the job was held for {dark:.0f} s — stopped for good; resume asks again")
             self.held = False
-        if self.armed:
+        if self._manual_laser:
+            # a console / custom-button laser command with the head standing still (focusing with M3 keeps the
+            # beam ON while it stands): it gets rearm_after_s per confirmation, then it is switched off
+            self.laser_off(f"the head stood still for {dark:.0f} s after a manual laser command — laser switched off")
+        elif self.armed:
             self.disarm(f"the laser was off for {dark:.0f} s — it needs the goggles prompt before it comes back on")
 
     def disarm(self, why: str = ""):
@@ -604,7 +608,7 @@ class Grbl(QObject):
             cp["endpoint"] = self.endpoint
             cp["time"] = time.time()
             tmp = JOURNAL.with_suffix(".tmp")
-            tmp.write_text(json.dumps(cp))
+            tmp.write_text(json.dumps(cp), encoding="utf-8")
             tmp.replace(JOURNAL)
         except OSError:
             pass
@@ -618,7 +622,7 @@ class Grbl(QObject):
     @staticmethod
     def read_journal() -> dict | None:
         try:
-            return json.loads(JOURNAL.read_text())
+            return json.loads(JOURNAL.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
 

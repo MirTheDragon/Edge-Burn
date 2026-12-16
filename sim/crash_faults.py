@@ -5,11 +5,12 @@ of the app under test (sim/_stress_child.py), mid-job, with the laser burning.
 """
 from __future__ import annotations
 
-import ctypes
 import os
-import signal
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _plat                                                      # noqa: E402
 
 KINDS = {
     "none": "nothing (baseline: the laser keeps burning)",
@@ -41,9 +42,9 @@ def inject(kind: str, w, app):
     if kind == "none":
         return
     if kind == "kill9":
-        os.kill(os.getpid(), signal.SIGKILL)
+        _plat.hard_kill_self()
     elif kind == "segfault":
-        ctypes.string_at(0)                                   # read address 0: SIGSEGV
+        _plat.native_crash()
     elif kind == "hard_exit":
         os._exit(3)
     elif kind == "exception":
@@ -57,10 +58,12 @@ def inject(kind: str, w, app):
     elif kind == "freeze_sleep":
         time.sleep(freeze_s)
     elif kind == "freeze_gil":
-        n = int(freeze_s * 6.2e7)                             # ~16 ns per element on the test VM
-        sum(range(n))                                         # C loop, never releases Python's lock
+        t = time.perf_counter()
+        sum(range(4_000_000))                                 # measure this machine first
+        per = (time.perf_counter() - t) / 4_000_000
+        sum(range(int(freeze_s / per)))                       # one C loop, never releases Python's lock
     elif kind in ("sigstop", "sigstop_cont"):
-        os.kill(os.getpid(), signal.SIGSTOP)                  # the parent sends SIGCONT (or kills us)
+        _plat.suspend_self()                                  # the parent thaws us (or kills us)
     elif kind == "os_shutdown":           # main.py connects commitDataRequest (session end) to grbl.shutdown
         w.grbl.shutdown()
         os._exit(0)                       # Windows then ends the process
@@ -80,16 +83,16 @@ def inject(kind: str, w, app):
         before = w.grbl.wdp.pids()
         for role in (("A", "B") if kind == "watchdogs_killed" else ("A",)):
             if before.get(role):
-                os.kill(before[role], signal.SIGKILL)
+                _plat.hard_kill(before[role])
         print(json.dumps({"phase": "watchdog_proc_killed", "pids": before}), flush=True)
         if kind == "frozen_watchdog_killed":
-            os.kill(os.getpid(), signal.SIGSTOP)            # the parent kills us at the end of the window
+            _plat.suspend_self()                            # the parent kills us at the end of the window
             return
 
         def then_crash():
             print(json.dumps({"phase": "before_app_kill", "watchdog_alive": w.grbl.wdp.alive(),
                               "watchdog_pids": w.grbl.wdp.pids(), "killed_pids": before}), flush=True)
-            os.kill(os.getpid(), signal.SIGKILL)
+            _plat.hard_kill_self()
         _later(app, then_crash, 3000)
     else:
         raise ValueError(f"unknown fault kind {kind!r}")

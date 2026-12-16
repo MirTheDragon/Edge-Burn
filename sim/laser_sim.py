@@ -20,6 +20,7 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sim_grbl import SimGrbl  # noqa: E402
+import _plat  # noqa: E402
 
 
 def _dump_events(a, dev, now_sim, state):
@@ -32,13 +33,19 @@ def _dump_events(a, dev, now_sim, state):
     with open(tmp, "w") as f:
         json.dump({"now": now_sim, "events": dev.events, "burns": len(dev.burns), "last_burn_t": dev.last_burn_t,
                    "spindle": dev.modal["spindle"], "S": dev.modal["S"], "state": dev.state,
-                   "starves": dev.starves, "pos": dev.belief}, f)
-    os.replace(tmp, a.events)
+                   "starves": dev.starves, "pos": dev.belief,
+                   # ground truth for safety checks
+                   "beam": dev.beam, "beam_on_s": round(dev.beam_on_s, 3), "still_beam": dev.still_beam[-200:],
+                   "still_total": dev.still_total(), "beam_log": dev.beam_log[-4000:],
+                   "moving": dev.cur is not None and not (dev.hold and dev.state == "Hold:0"),
+                   "wall0": state.setdefault("wall0", time.time() - now_sim), "wco": dev.wco,
+                   "settings": {str(k): v for k, v in dev.settings.items()}}, f)
+    _plat.replace_file(tmp, a.events)
     if a.burns and now_sim - state.get("tb", -9) >= 1.0:       # --burns FILE: every burned segment (plate check)
         state["tb"] = now_sim
         with open(a.burns + ".tmp", "w") as f:
             f.write(repr(dev.burns))
-        os.replace(a.burns + ".tmp", a.burns)
+        _plat.replace_file(a.burns + ".tmp", a.burns)
 
 
 def _control(a, dev, t, state):
@@ -64,11 +71,39 @@ def _control(a, dev, t, state):
         elif w[0] == "stall":
             state["stall_until"] = t + float(w[1])
             dev.events.append((round(t, 3), "stall"))
+        elif w[0] == "freeze":                       # firmware hangs for N s: outputs stay as they were
+            dev.frozen = True
+            state["thaw"] = t + float(w[1])
+            dev.events.append((round(t, 3), "freeze"))
+        elif w[0] == "brownout":                     # controller resets by itself (power dip)
+            dev.power_reset(t)
+            dev.events.append((round(t, 3), "brownout"))
+    if dev.frozen and t >= state.get("thaw", 1e18):
+        dev.frozen = False
     state["cn"] = len(lines)
 
 
+VARIANTS = {            # firmware / machine variants (parameter sets, not copies of named firmware)
+    "classic": {},
+    "sparse_status": {"wco_every": 10},                       # WCO only in every 10th report, like real GRBL
+    "factory_status": {"s10": 1, "wco_every": 10},            # GRBL's default $10=1: no Bf field until it's set
+    "no_bf": {"bf": False, "wco_every": 10},                  # firmware that never reports buffer state
+    "wpos": {"s10": 2, "wco_every": 10},                      # reports work position instead of machine position
+    "big_buffers": {"rx": 1024, "planner": 35},
+    "slow_decel": {"accel": 150.0},                           # heavy gantry: a feed hold takes up to ~0.7 s
+    "laser_mode_off": {"laser_mode": False},                  # $32=0
+}
+
+
+def make_dev(a, **kw):
+    v = dict(VARIANTS.get(a.variant, {}))
+    v.update(kw)
+    return SimGrbl(**v)
+
+
 def run_tcp(a):
-    dev = SimGrbl(homing=True, ip=a.host if a.host not in ("0.0.0.0", "") else "192.168.1.57")
+    _plat.fine_timers()
+    dev = make_dev(a, homing=True, ip=a.host if a.host not in ("0.0.0.0", "") else "192.168.1.57")
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((a.host, a.port))
@@ -212,6 +247,8 @@ if __name__ == "__main__":
     ap.add_argument("--burns", default="", help="write every burned segment here (Python literal, ~1/s)")
     ap.add_argument("--dump-interval", type=float, default=0.25, help="seconds between --events refreshes")
     ap.add_argument("--share-pty", action="store_true", help="serial: make the port openable by any user")
-    ap.add_argument("--control", default="", help="tcp: file of machine-side events (hold / resume / stall N)")
+    ap.add_argument("--control", default="",
+                    help="tcp: file of machine-side events (hold / resume / stall N / freeze N / brownout)")
+    ap.add_argument("--variant", default="classic", choices=sorted(VARIANTS), help="firmware / machine variant")
     a = ap.parse_args()
     run_tcp(a) if a.mode == "tcp" else run_serial(a)

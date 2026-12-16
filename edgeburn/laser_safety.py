@@ -252,7 +252,7 @@ class WatchdogProcess:
     def _role_pid(self, role) -> int:
         import json
         try:
-            return int(json.load(open(os.path.join(self.run, f"wd-{role}.json"))).get("pid", 0))
+            return int(json.load(open(os.path.join(self.run, f"wd-{role}.json"), encoding="utf-8")).get("pid", 0))
         except (OSError, ValueError, TypeError):
             return 0
 

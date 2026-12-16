@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsItem, QGra
 
 from . import theme
 from .model import Shape, Preset, is_closed
+from .paintguard import guard
 
 
 class ShapeItem(QGraphicsPathItem):
@@ -114,6 +115,7 @@ class ShapeItem(QGraphicsPathItem):
                 return False                           # open-path warnings are drawn per item
         return True
 
+    @guard
     def paint(self, painter: QPainter, option, widget=None):
         z = self.canvas.zoom()
         preset = self.canvas.presets.get(self.shape_ref.preset)
@@ -189,6 +191,7 @@ class BulkLayer(QGraphicsItem):
     def shape(self):
         return QPainterPath()                          # never hit
 
+    @guard
     def paint(self, painter: QPainter, option, widget=None):
         # one drawLines() per look: Qt strokes a single giant QPainterPath ~80x slower than a list of segments
         z = max(self.canvas.zoom(), 1e-6)
@@ -711,6 +714,7 @@ class Canvas(QGraphicsView):
                 return s
         return 1000
 
+    @guard
     def drawBackground(self, painter: QPainter, rect: QRectF):
         painter.fillRect(rect, QColor(theme.BG0))
         z = self.zoom()
@@ -825,6 +829,7 @@ class Canvas(QGraphicsView):
             painter.setPen(QColor(theme.WHITE))
             painter.drawText(box, Qt.AlignCenter, str(n + 1))
 
+    @guard
     def drawForeground(self, painter: QPainter, rect: QRectF):
         z = self.zoom()
         big = self._big()

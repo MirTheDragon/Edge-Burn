@@ -140,7 +140,7 @@ def selftest() -> int:
         import edgeburn.preview_worker as pw
         tmp = tempfile.mkdtemp()
         svg = os.path.join(tmp, "t.svg")
-        with open(svg, "w") as f:                      # the preview process can draw a card on this PC
+        with open(svg, "w", encoding="utf-8") as f:    # the preview process can draw a card on this PC
             f.write('<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20">'
                     '<rect x="2" y="2" width="16" height="16" fill="none" stroke="#000"/></svg>')
         res = pw.render(svg, os.path.join(tmp, "t.png"), {})

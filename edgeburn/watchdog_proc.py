@@ -33,10 +33,22 @@ ROLE = "?"
 def log(msg):
     try:
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
-        with open(LOG, "a", encoding="utf-8") as f:
+        with open(LOG, "a", encoding="utf-8", errors="replace") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + f"[{ROLE}] " + msg + "\n")
-    except OSError:
+    except Exception:       # logging must never stop the watchdog: it is called right before the laser-off sequence
         pass
+
+
+def _replace(tmp, dst):
+    """os.replace, retried: on Windows it fails while another process (the partner watchdog, the app) is reading
+    the target. Those reads take microseconds."""
+    for i in range(15):
+        try:
+            os.replace(tmp, dst)
+            return True
+        except OSError:
+            time.sleep(0.02)
+    return False
 
 
 # ---------------------------------------------------------------------------------------------- processes
@@ -60,7 +72,7 @@ def pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     try:
-        with open(f"/proc/{int(pid)}/stat") as f:                     # a zombie has ended
+        with open(f"/proc/{int(pid)}/stat", encoding="utf-8") as f:                     # a zombie has ended
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return True
@@ -95,7 +107,7 @@ def spawn(run: str, app_pid: int, role: str) -> bool:
     """Start a watchdog for `role`, unless one is registered and alive or another start is under way."""
     reg = os.path.join(run, f"wd-{role}.json")
     try:
-        if pid_alive(json.load(open(reg)).get("pid", 0)):
+        if pid_alive(json.load(open(reg, encoding="utf-8")).get("pid", 0)):
             return False
     except (OSError, ValueError):
         pass
@@ -259,13 +271,13 @@ def act(run, ep, why) -> None:
             os.write(fd, json.dumps({"pid": os.getpid(), "done": False}).encode())
             os.close(fd)
             laser_off(ep, why)
-            with open(claim + ".tmp", "w") as f:
+            with open(claim + ".tmp", "w", encoding="utf-8") as f:
                 json.dump({"pid": os.getpid(), "done": True}, f)
-            os.replace(claim + ".tmp", claim)
+            _replace(claim + ".tmp", claim)
             return
         except FileExistsError:
             try:
-                c = json.load(open(claim))
+                c = json.load(open(claim, encoding="utf-8"))
             except (OSError, ValueError):
                 time.sleep(0.05)
                 continue
@@ -297,14 +309,14 @@ def main():
     me = os.getpid()
     reg = os.path.join(run, f"wd-{ROLE}.json")
     try:
-        other = json.load(open(reg)).get("pid", 0)
+        other = json.load(open(reg, encoding="utf-8")).get("pid", 0)
         if other != me and pid_alive(other):
             return                                                          # this role is already covered
     except (OSError, ValueError):
         pass
-    with open(reg + ".tmp", "w") as f:
+    with open(reg + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"pid": me}, f)
-    os.replace(reg + ".tmp", reg)
+    _replace(reg + ".tmp", reg)
     try:
         os.remove(os.path.join(run, f"spawn-{ROLE}.lock"))
     except OSError:
@@ -349,13 +361,13 @@ def main():
         if now >= next_check:                                               # twice a second
             next_check = now + 0.5
             try:
-                if json.load(open(reg)).get("pid") != me:
+                if json.load(open(reg, encoding="utf-8")).get("pid") != me:
                     log("another watchdog took this role — exiting")
                     return
             except (OSError, ValueError):
                 pass
             try:
-                p = json.load(open(os.path.join(run, f"wd-{partner}.json"))).get("pid", 0)
+                p = json.load(open(os.path.join(run, f"wd-{partner}.json"), encoding="utf-8")).get("pid", 0)
             except (OSError, ValueError):
                 p = 0
             if not pid_alive(p) and spawn(run, app_pid, partner):

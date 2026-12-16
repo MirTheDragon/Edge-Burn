@@ -48,6 +48,12 @@ if under the size limit). *updating…* means the file changed and the new card 
 | Too weak or too strong everywhere | profile **Max S** doesn't match `$30` |
 | The job is mirrored | the axis direction (`$3`) is wrong for your machine |
 | Shapes look jagged in the preview | they're imported within 0.01 mm of the true curve; zoom in. The machine sees the same |
+| **"Laser mode is off"** when you press RUN | the controller has `$32=0`. Answer Yes to let Edge Burn set `$32=1`, then press RUN again. Edge Burn doesn't run jobs with laser mode off: the beam would stay on whenever the head stops |
+| **"Laser mode unknown"** | the controller didn't answer `$$` within 2.5 s. Check the connection; run only if you know `$32=1` |
+| **"Constant power (M3)"** when you run a G-code file | the file switches the laser on with `M3`. *Yes* runs it with `M4` (the beam goes dark when the head stops); *No* runs it as written |
+| The job pauses briefly every few seconds; the console says the controller doesn't report its buffer state | the status report has no `Bf:` field. Set `$10=3` if the controller allows it. The job is cut correctly either way |
+| After an interruption the console says "a reply or a move was lost on the way" | the count of answered lines was off by one. Resume cuts the last second of moves again so nothing is skipped |
+| The console says "drawing error in … — details in crash.log" | a bug in drawing code. The job is not affected; please report it with `crash.log` |
 
 ## The laser-on prompt
 | Problem | Try |

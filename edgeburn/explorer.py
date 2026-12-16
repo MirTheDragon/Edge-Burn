@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPu
 
 from . import theme
 from .model import CONFIG_DIR
+from .paintguard import guard
+from .fsutil import replace as _replace
 
 EXTS = (".svg", ".eburn", ".ecut", ".nc", ".gcode", ".gc", ".ngc", ".tap", ".cnc")
 THUMB = QSize(176, 118)
@@ -55,16 +57,16 @@ class PreviewCache:
             self.root.mkdir(parents=True, exist_ok=True)
             days_f = self.root / "workdays.json"
             try:
-                days = json.load(open(days_f))
+                days = json.load(open(days_f, encoding="utf-8"))
             except (OSError, ValueError):
                 days = []
             if self.today not in days:
                 days.append(self.today)
                 days = sorted(set(days))[-400:]
                 tmp = str(days_f) + ".tmp"
-                with open(tmp, "w") as f:
+                with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(days, f)
-                os.replace(tmp, days_f)
+                _replace(tmp, days_f)
             self.days = days
             self.evict()
             old = CONFIG_DIR / "thumbs"                # the single shared cache of earlier versions
@@ -82,7 +84,7 @@ class PreviewCache:
             if not d.is_dir():
                 continue
             try:
-                last = json.load(open(d / "folder.json")).get("last_day", "")
+                last = json.load(open(d / "folder.json", encoding="utf-8")).get("last_day", "")
             except (OSError, ValueError):
                 last = ""
             if sum(1 for day in self.days if day > last) >= self.keep_days:
@@ -99,9 +101,9 @@ class PreviewCache:
         try:
             d.mkdir(parents=True, exist_ok=True)
             tmp = d / "folder.json.tmp"
-            with open(tmp, "w") as f:
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"folder": os.path.abspath(folder), "last_day": self.today}, f)
-            os.replace(tmp, d / "folder.json")
+            _replace(tmp, d / "folder.json")
             if names is not None:
                 keep = {_h(n, 12) for n in names}
                 for f in d.iterdir():
@@ -135,7 +137,7 @@ class PreviewCache:
 
 def _cfg_keep_days() -> int:
     try:
-        return int(json.load(open(CONFIG_DIR / "app.json")).get("preview_keep_days", PREVIEW_KEEP_DAYS))
+        return int(json.load(open(CONFIG_DIR / "app.json", encoding="utf-8")).get("preview_keep_days", PREVIEW_KEEP_DAYS))
     except (OSError, ValueError, TypeError, AttributeError):
         return PREVIEW_KEEP_DAYS
 
@@ -266,6 +268,7 @@ class CardDelegate(QStyledItemDelegate):
         kind = index.data(ROLE_KIND)
         return QSize(CARD.width(), 40) if kind in ("dir", "up") else CARD
 
+    @guard
     def paint(self, p: QPainter, opt, index):
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
@@ -704,7 +707,7 @@ class FileExplorer(QWidget):
                 return img
         if err.exists():
             try:
-                e = json.load(open(err))
+                e = json.load(open(err, encoding="utf-8"))
                 self.cache[path] = (sig, key, e, False)
                 self.updating.discard(path)
                 return e
@@ -749,9 +752,9 @@ class FileExplorer(QWidget):
         if not res.get("ok"):
             try:
                 tmp = str(err) + ".tmp"
-                with open(tmp, "w") as f:
+                with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(res, f)
-                os.replace(tmp, err)
+                _replace(tmp, err)
             except OSError:
                 pass
         self.store.prune_versions(path, key)

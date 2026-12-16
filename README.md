@@ -80,7 +80,7 @@ plate is finished (the laser is explicitly switched off), stopped, interrupted o
 
 If the software fails mid-job, watchdogs stop the laser. Every row is tested on every update by the
 [crash matrix](CRASH_MATRIX.md) (the real app, mid-cut on the simulated laser, crashed, killed, frozen and closed in
-25 ways over WiFi and USB):
+28 ways over WiFi and USB):
 
 | Failure | What stops the laser | Laser dark after (simulated) |
 |---|---|---|
@@ -91,6 +91,7 @@ If the software fails mid-job, watchdogs stop the laser. Every row is tested on 
 | Unhandled error, closing, disconnecting, Windows shutdown | feed hold, reset and M5 written straight to the link on the way out | immediately |
 | Laser reported on with no job running | idle monitor sends M5 | < 2 s |
 | PC dies outright (power, blue screen) | the machine itself: GRBL laser mode with M4 goes dark when the head stops, and the controller is never more than ~3 s ahead (burn moves are split into ≤ 1 s pieces) | ~3 s |
+| Laser mode off (`$32=0`), or a G-code file that uses M3 | checked before every job: with laser mode off the job doesn't start (Edge Burn offers to switch it on); for an M3 file it asks whether to run it with M4 instead | — |
 
 The power and speed sliders are overrides for a running job (10–200 %); they never switch the laser on.
 
@@ -260,7 +261,7 @@ prompt (the default; if you aren't there it waits, and RESUME continues) or carr
 ---
 
 ## Install
-1. Download **`EdgeBurnSetup-1.7.0.exe`** from the [Releases](../../releases) page, or
+1. Download **`EdgeBurnSetup-1.8.0.exe`** from the [Releases](../../releases) page, or
    [build it yourself](#building-from-source).
 2. Run it. It's a single file that installs everything, including its own runtime, so no Python is needed.
    - The default folder is `C:\Program Files\Edge Burn`; you can pick another.
@@ -461,12 +462,15 @@ While it's on, numpad keys never type into text fields. It works with NumLock on
 ## Testing
 Everything below runs headless; no laser is needed. **`python sim/system_test.py --bench`** runs all of it and writes
 [SYSTEM_TEST.md](SYSTEM_TEST.md); the latest reports are [CRASH_MATRIX.md](CRASH_MATRIX.md) (the app crashed, killed
-and frozen mid-cut in 28 ways), [STRESS_TEST.md](STRESS_TEST.md) (huge and hostile files) and
-[BENCHMARK.md](BENCHMARK.md) (speed of every stage).
+and frozen mid-cut in 28 ways), [BLINDSPOTS.md](BLINDSPOTS.md) (random faults on 8 firmware variants),
+[BETA_TESTERS.md](BETA_TESTERS.md) (virtual beta testers), [STRESS_TEST.md](STRESS_TEST.md) (huge and hostile files)
+and [BENCHMARK.md](BENCHMARK.md) (speed of every stage).
 
 | Command | What it covers |
 |---|---|
-| `python sim/system_test.py` | everything below in one go, with a summary report (`--bench` adds the benchmark) |
+| `python sim/system_test.py` | everything below in one go, with a summary report (`--bench` adds the benchmark). Runs on Linux and Windows; GitHub Actions runs it on both after every push |
+| `python sim/blindspot_fuzz.py` | random faults (drops, stalls, lost and corrupted lines, a frozen controller …) on 8 kinds of controller firmware, judged by safety rules rather than expected results → [BLINDSPOTS.md](BLINDSPOTS.md) |
+| `python sim/beta_testers.py` | five virtual beta testers (beginner, impatient, walk-away, power user, chaos) click through the real window in 18 sessions; an oracle checks the simulator's ground truth → [BETA_TESTERS.md](BETA_TESTERS.md) |
 | `python sim/crash_matrix_test.py` | the real app, mid-cut on the simulated laser, crashed / killed / frozen / closed in 28 ways over WiFi and USB: how long the laser kept burning and which safety layer stopped it → [CRASH_MATRIX.md](CRASH_MATRIX.md) |
 | `python sim/stress_svg_test.py` | huge and hostile files (200,000 paths, 5 million points, 3,000 nested groups, entity bombs …) in the Files tab, the editor and during a job → [STRESS_TEST.md](STRESS_TEST.md) |
 | `python sim/benchmark.py` | import / order / G-code speed, streaming line rates over USB and WiFi, canvas frame times → [BENCHMARK.md](BENCHMARK.md) |
