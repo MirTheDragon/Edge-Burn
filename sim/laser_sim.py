@@ -169,6 +169,24 @@ def run_tcp(a):
                     pass
 
 
+def _others_have_open(name) -> bool:
+    """Does any process but this one have the serial port `name` open? (Linux /proc; own processes are enough.)"""
+    me = str(os.getpid())
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or pid == me:
+            continue
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                try:
+                    if os.readlink(f"/proc/{pid}/fd/{fd}") == name:
+                        return True
+                except OSError:
+                    pass
+        except OSError:
+            pass
+    return False
+
+
 def run_serial(a):
     import tty
     m, s = os.openpty()
@@ -177,7 +195,13 @@ def run_serial(a):
     name = os.ttyname(s)
     if a.share_pty:                                   # let an unprivileged app user open it (exclusive-lock tests)
         os.chmod(name, 0o666)
-    os.close(s)                       # like a real USB port: only the app holds it (else Linux keeps its lock)
+    root = os.geteuid() == 0
+    if root:
+        os.close(s)                   # like a real USB port: only the app holds it (else Linux keeps its lock)
+        s = None
+    # Without root we keep our own handle on the port: an exclusive lock (TIOCEXCL) set by the app outlives the app
+    # on a pty, and an unprivileged process can't re-open a locked port to unlock it. Through this handle we can,
+    # once no other process has the port open any more (see the loop).
     print(f"SERIAL {name}", flush=True)
     if a.name_file:
         with open(a.name_file, "w") as f:
@@ -194,6 +218,15 @@ def run_serial(a):
     os.set_blocking(m, False)
     while True:
         now = time.monotonic()
+        if s is not None and now - excl_clear_t > 0.2:
+            excl_clear_t = now
+            if not _others_have_open(name):            # the app is gone: a real port forgets its lock now
+                try:
+                    import fcntl
+                    import termios
+                    fcntl.ioctl(s, termios.TIOCNXCL)
+                except OSError:
+                    pass
         r, _, _ = select.select([m], [], [], 0.001)
         if m in r:
             try:

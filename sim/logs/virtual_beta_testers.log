@@ -1,0 +1,20 @@
+PASS  beginner-1-classic             54 s  prompts 3 (confirmed 2)  beam 28.492 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  beginner-2-sparse_status       54 s  prompts 3 (confirmed 2)  beam 28.464 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  beginner-3-factory_status      52 s  prompts 3 (confirmed 2)  beam 28.465 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  beginner-4-laser_mode_off      57 s  prompts 3 (confirmed 2)  beam 28.464 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  impatient-1-classic            69 s  prompts 4 (confirmed 3)  beam 40.085 s  plate None  
+PASS  impatient-2-classic            39 s  prompts 3 (confirmed 3)  beam 11.033 s  plate None  
+PASS  impatient-3-slow_decel         65 s  prompts 4 (confirmed 4)  beam 35.579 s  plate None  
+PASS  impatient-4-laser_mode_off     75 s  prompts 3 (confirmed 3)  beam 35.578 s  plate None  
+PASS  walkaway-1-classic             45 s  prompts 1 (confirmed 1)  beam 28.475 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  walkaway-2-classic             69 s  prompts 3 (confirmed 3)  beam 28.488 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  walkaway-3-sparse_status       51 s  prompts 2 (confirmed 2)  beam 28.464 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  walkaway-4-slow_decel          56 s  prompts 2 (confirmed 2)  beam 28.521 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 2}  
+PASS  power-1-classic                57 s  prompts 2 (confirmed 2)  beam 33.644 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  power-2-classic                57 s  prompts 2 (confirmed 2)  beam 33.709 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  power-3-sparse_status          57 s  prompts 2 (confirmed 2)  beam 33.662 s  plate {'coverage': 100.0, 'stray': 0.0, 'reburn': 0}  
+PASS  chaos-1-classic                55 s  prompts 1 (confirmed 1)  beam 0.0 s  plate None  
+PASS  chaos-2-classic                52 s  prompts 2 (confirmed 2)  beam 0.311 s  plate None  
+PASS  chaos-3-sparse_status          56 s  prompts 1 (confirmed 1)  beam 0.0 s  plate None  
+
+18/18 sessions passed (543 s)

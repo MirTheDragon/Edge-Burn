@@ -1,0 +1,10 @@
+PASS  a failing paint handler is painted again and again without crashing
+PASS  the error never reaches the unhandled-error hook (which would switch the laser off)
+PASS  it is written to the crash log exactly once
+PASS  the user is told once
+PASS  repeats are counted
+PASS  stream view pads its per-line tables to the number of lines
+PASS  stream view paints the last lines of such a program without an error
+PASS  …and with a table cut short behind its back
+
+8 / 8 checks passed

@@ -1,0 +1,455 @@
+[
+ {
+  "id": "beginner-1-classic",
+  "persona": "beginner",
+  "variant": "classic",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 3,
+  "confirmed": 2,
+  "cancelled": 1,
+  "clicks": 4,
+  "ignored": 0,
+  "beam_on_s": 28.492,
+  "still_total": 0.0,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [],
+  "work": "/tmp/beta_beginner-1-classic_eobwqhup",
+  "seconds": 54
+ },
+ {
+  "id": "beginner-2-sparse_status",
+  "persona": "beginner",
+  "variant": "sparse_status",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 3,
+  "confirmed": 2,
+  "cancelled": 1,
+  "clicks": 5,
+  "ignored": 0,
+  "beam_on_s": 28.464,
+  "still_total": 0.0,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [
+   "Laser mode unknown"
+  ],
+  "work": "/tmp/beta_beginner-2-sparse_status_8tdelbh0",
+  "seconds": 54
+ },
+ {
+  "id": "beginner-3-factory_status",
+  "persona": "beginner",
+  "variant": "factory_status",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 3,
+  "confirmed": 2,
+  "cancelled": 1,
+  "clicks": 6,
+  "ignored": 0,
+  "beam_on_s": 28.465,
+  "still_total": 0.0,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [
+   "Job running"
+  ],
+  "work": "/tmp/beta_beginner-3-factory_status_b5qc4r2b",
+  "seconds": 52
+ },
+ {
+  "id": "beginner-4-laser_mode_off",
+  "persona": "beginner",
+  "variant": "laser_mode_off",
+  "ok": true,
+  "bad": [],
+  "notes": [
+   "laser mode off: Edge Burn objected 1\u00d7; $32 is now 1.0"
+  ],
+  "prompts": 3,
+  "confirmed": 2,
+  "cancelled": 1,
+  "clicks": 5,
+  "ignored": 0,
+  "beam_on_s": 28.464,
+  "still_total": 0.0,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [
+   "Laser mode is off"
+  ],
+  "work": "/tmp/beta_beginner-4-laser_mode_off_c6n7e3kh",
+  "seconds": 57
+ },
+ {
+  "id": "impatient-1-classic",
+  "persona": "impatient",
+  "variant": "classic",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 4,
+  "confirmed": 3,
+  "cancelled": 1,
+  "clicks": 19,
+  "ignored": 0,
+  "beam_on_s": 40.085,
+  "still_total": 0.0,
+  "plate": null,
+  "dialogs": [],
+  "work": "/tmp/beta_impatient-1-classic_9111ksax",
+  "seconds": 69
+ },
+ {
+  "id": "impatient-2-classic",
+  "persona": "impatient",
+  "variant": "classic",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 3,
+  "confirmed": 3,
+  "cancelled": 0,
+  "clicks": 17,
+  "ignored": 0,
+  "beam_on_s": 11.033,
+  "still_total": 0.0,
+  "plate": null,
+  "dialogs": [],
+  "work": "/tmp/beta_impatient-2-classic__ztqunja",
+  "seconds": 39
+ },
+ {
+  "id": "impatient-3-slow_decel",
+  "persona": "impatient",
+  "variant": "slow_decel",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 4,
+  "confirmed": 4,
+  "cancelled": 0,
+  "clicks": 17,
+  "ignored": 0,
+  "beam_on_s": 35.579,
+  "still_total": 0.0,
+  "plate": null,
+  "dialogs": [],
+  "work": "/tmp/beta_impatient-3-slow_decel_mos6a1ez",
+  "seconds": 65
+ },
+ {
+  "id": "impatient-4-laser_mode_off",
+  "persona": "impatient",
+  "variant": "laser_mode_off",
+  "ok": true,
+  "bad": [],
+  "notes": [
+   "laser mode off: Edge Burn objected 4\u00d7; $32 is now 1.0"
+  ],
+  "prompts": 3,
+  "confirmed": 3,
+  "cancelled": 0,
+  "clicks": 18,
+  "ignored": 0,
+  "beam_on_s": 35.578,
+  "still_total": 0.0,
+  "plate": null,
+  "dialogs": [
+   "Laser mode is off",
+   "Laser mode unknown"
+  ],
+  "work": "/tmp/beta_impatient-4-laser_mode_off_vt7vbnd4",
+  "seconds": 75
+ },
+ {
+  "id": "walkaway-1-classic",
+  "persona": "walkaway",
+  "variant": "classic",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 1,
+  "confirmed": 1,
+  "cancelled": 0,
+  "clicks": 1,
+  "ignored": 0,
+  "beam_on_s": 28.475,
+  "still_total": 0.0,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [],
+  "work": "/tmp/beta_walkaway-1-classic_b1bjb9y5",
+  "seconds": 45
+ },
+ {
+  "id": "walkaway-2-classic",
+  "persona": "walkaway",
+  "variant": "classic",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 3,
+  "confirmed": 3,
+  "cancelled": 0,
+  "clicks": 3,
+  "ignored": 0,
+  "beam_on_s": 28.488,
+  "still_total": 0.0,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [],
+  "work": "/tmp/beta_walkaway-2-classic_vp7ivmqh",
+  "seconds": 69
+ },
+ {
+  "id": "walkaway-3-sparse_status",
+  "persona": "walkaway",
+  "variant": "sparse_status",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 2,
+  "confirmed": 2,
+  "cancelled": 0,
+  "clicks": 2,
+  "ignored": 0,
+  "beam_on_s": 28.464,
+  "still_total": 0.0,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [],
+  "work": "/tmp/beta_walkaway-3-sparse_status_2gk28zu9",
+  "seconds": 51
+ },
+ {
+  "id": "walkaway-4-slow_decel",
+  "persona": "walkaway",
+  "variant": "slow_decel",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 2,
+  "confirmed": 2,
+  "cancelled": 0,
+  "clicks": 2,
+  "ignored": 0,
+  "beam_on_s": 28.521,
+  "still_total": 0.0,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 2
+  },
+  "dialogs": [],
+  "work": "/tmp/beta_walkaway-4-slow_decel_gg_r4bma",
+  "seconds": 56
+ },
+ {
+  "id": "power-1-classic",
+  "persona": "power",
+  "variant": "classic",
+  "ok": true,
+  "bad": [],
+  "notes": [
+   "M3 as written: beam on 0.1 s standing still at 10 s",
+   "focus beam: on for 5.1 s, then switched off by Edge Burn"
+  ],
+  "prompts": 2,
+  "confirmed": 2,
+  "cancelled": 0,
+  "clicks": 1,
+  "ignored": 0,
+  "beam_on_s": 33.644,
+  "still_total": 5.179,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [
+   "Constant power (M3)",
+   "Job running",
+   "Unsaved changes"
+  ],
+  "work": "/tmp/beta_power-1-classic_pcwnxtko",
+  "seconds": 57
+ },
+ {
+  "id": "power-2-classic",
+  "persona": "power",
+  "variant": "classic",
+  "ok": true,
+  "bad": [],
+  "notes": [
+   "focus beam: on for 5.2 s, then switched off by Edge Burn"
+  ],
+  "prompts": 2,
+  "confirmed": 2,
+  "cancelled": 0,
+  "clicks": 1,
+  "ignored": 0,
+  "beam_on_s": 33.709,
+  "still_total": 5.243,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [
+   "Constant power (M3)",
+   "Job running",
+   "Unsaved changes"
+  ],
+  "work": "/tmp/beta_power-2-classic_246ykvgr",
+  "seconds": 57
+ },
+ {
+  "id": "power-3-sparse_status",
+  "persona": "power",
+  "variant": "sparse_status",
+  "ok": true,
+  "bad": [],
+  "notes": [
+   "focus beam: on for 5.2 s, then switched off by Edge Burn"
+  ],
+  "prompts": 2,
+  "confirmed": 2,
+  "cancelled": 0,
+  "clicks": 1,
+  "ignored": 0,
+  "beam_on_s": 33.662,
+  "still_total": 5.194,
+  "plate": {
+   "coverage": 100.0,
+   "stray": 0.0,
+   "reburn": 0
+  },
+  "dialogs": [
+   "Constant power (M3)",
+   "Job running",
+   "Unsaved changes"
+  ],
+  "work": "/tmp/beta_power-3-sparse_status_0ulidlmb",
+  "seconds": 57
+ },
+ {
+  "id": "chaos-1-classic",
+  "persona": "chaos",
+  "variant": "classic",
+  "ok": true,
+  "bad": [],
+  "notes": [
+   "tester script problem: lter(): Error calling Python override of QObject::eventFilter(): Error calling Python override of QObject::eventFilter(): Error calling Pyth"
+  ],
+  "prompts": 1,
+  "confirmed": 1,
+  "cancelled": 0,
+  "clicks": 57,
+  "ignored": 0,
+  "beam_on_s": 0.0,
+  "still_total": 0.0,
+  "plate": null,
+  "dialogs": [
+   "Edge Burn settings",
+   "GRBL configuration",
+   "Laser mode unknown",
+   "Laser usage",
+   "Machine profiles",
+   "Open SVG"
+  ],
+  "work": "/tmp/beta_chaos-1-classic_xteqdebp",
+  "seconds": 55
+ },
+ {
+  "id": "chaos-2-classic",
+  "persona": "chaos",
+  "variant": "classic",
+  "ok": true,
+  "bad": [],
+  "notes": [],
+  "prompts": 2,
+  "confirmed": 2,
+  "cancelled": 0,
+  "clicks": 55,
+  "ignored": 0,
+  "beam_on_s": 0.311,
+  "still_total": 0.0,
+  "plate": null,
+  "dialogs": [
+   "About Edge Burn",
+   "Custom button",
+   "Cut presets \u2014 My laser",
+   "Edge Burn settings",
+   "GRBL configuration",
+   "Laser usage",
+   "Machine profiles",
+   "Run from line"
+  ],
+  "work": "/tmp/beta_chaos-2-classic_9bg87j24",
+  "seconds": 52
+ },
+ {
+  "id": "chaos-3-sparse_status",
+  "persona": "chaos",
+  "variant": "sparse_status",
+  "ok": true,
+  "bad": [],
+  "notes": [
+   "tester script problem: lter(): Error calling Python override of QObject::eventFilter(): Error calling Python override of QObject::eventFilter(): Error calling Pyth",
+   "tester script problem: lter(): Error calling Python override of QObject::eventFilter(): Error calling Python override of QObject::eventFilter(): Error calling Pyth",
+   "tester script problem: r(\"Error calling Python override of QDialog::closeEvent(): Error calling Python override of QDialog::done(): 'bool' object is not callable\")",
+   "tester script problem: r(\"Error calling Python override of QDialog::closeEvent(): Error calling Python override of QDialog::done(): 'bool' object is not callable\")",
+   "tester script problem: lter(): Error calling Python override of QObject::eventFilter(): Error calling Python override of QObject::eventFilter(): Error calling Pyth",
+   "tester script problem: r(\"Error calling Python override of QDialog::closeEvent(): Error calling Python override of QDialog::done(): 'bool' object is not callable\")"
+  ],
+  "prompts": 1,
+  "confirmed": 1,
+  "cancelled": 0,
+  "clicks": 47,
+  "ignored": 1,
+  "beam_on_s": 0.0,
+  "still_total": 0.0,
+  "plate": null,
+  "dialogs": [
+   "Custom button",
+   "Custom buttons",
+   "Edge Burn settings",
+   "GRBL configuration",
+   "Keyboard shortcuts",
+   "Machine profiles",
+   "Run from line",
+   "Test patterns",
+   "Watchdog stopped the laser"
+  ],
+  "work": "/tmp/beta_chaos-3-sparse_status_kt0g_cz4",
+  "seconds": 56
+ }
+]

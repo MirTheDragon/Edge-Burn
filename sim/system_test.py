@@ -148,7 +148,8 @@ def main():
         PART_START[0] = time.time()
         try:
             p = subprocess.run([PY, str(HERE / cmd[0])] + cmd[1:], capture_output=True, timeout=timeout, cwd=str(ROOT),
-                               env=dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8"))
+                               env=dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8",
+                                        QT_SUBPIXEL_AA_TYPE="none"))     # colour checks: no font fringes
             code, out = p.returncode, p.stdout.decode(errors="replace") + p.stderr.decode(errors="replace")[-3000:]
         except subprocess.TimeoutExpired as e:
             code, out = "timeout", (e.stdout or b"").decode(errors="replace")

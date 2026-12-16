@@ -59,7 +59,7 @@ SCENARIOS = [
     dict(id="freeze_gil_wifi", fault="freeze_gil", link="wifi", dark=5.0, m5=True, alive=True),
     dict(id="freeze_gil_usb", fault="freeze_gil", link="usb", dark=5.0, m5=True, alive=True),
     dict(id="sigstop_wifi", fault="sigstop", link="wifi", dark=5.0, m5=True, alive=None),
-    dict(id="sigstop_usb", fault="sigstop", link="usb", dark=5.0, m5=True, alive=None),
+    dict(id="sigstop_usb", fault="sigstop", link="usb", dark=5.0, m5=True, alive=None, bypass=True),
     dict(id="sigstop_cont_wifi", fault="sigstop_cont", link="wifi", dark=5.0, m5=True, alive=True),
     dict(id="os_shutdown_wifi", fault="os_shutdown", link="wifi", dark=1.0, m5=True, alive=False),
     dict(id="os_shutdown_usb", fault="os_shutdown", link="usb", dark=1.0, m5=True, alive=False),
@@ -71,13 +71,23 @@ SCENARIOS = [
     dict(id="frozen_watchdog_killed_wifi", fault="frozen_watchdog_killed", link="wifi", dark=5.0, m5=True,
          alive=None),
     dict(id="frozen_watchdog_killed_usb", fault="frozen_watchdog_killed", link="usb", dark=5.0, m5=True,
-         alive=None),
+         alive=None, bypass=True),
     dict(id="kill9_usb_locked", fault="kill9", link="usb", user="nobody", dark=1.5, m5=True, alive=False),
     dict(id="freeze_gil_usb_locked", fault="freeze_gil", link="usb", user="nobody", dark=5.0, m5=True,
          alive=True, gap=USB_EXCL_GAP),
     dict(id="sigstop_cont_usb_locked", fault="sigstop_cont", link="usb", user="nobody", dark=5.0, m5=True,
          alive=True, gap=USB_EXCL_GAP),
 ]
+
+# Run as root (the test VM), Linux lets the watchdog open a serial port that is locked to a frozen app; an ordinary
+# user can't, exactly like on Windows. The two rows marked bypass=True freeze the app for good: without root the
+# test then ends the frozen app after the observation window, as an operator would, and the watchdog must switch
+# the laser off as soon as the port is free.
+IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+FROZEN_GAP = ("USB + app frozen for good, run without root: the port stays locked to the frozen app (always so on "
+              "Windows), so the watchdog can't open it. The machine side ends burning (laser mode, at most ~3 s of "
+              "queued moves). The laser-off sequence follows as soon as the frozen app is ended — here by the test, "
+              "after the observation window.")
 
 FREEZE_S = 10.0          # how long the freeze faults last
 WINDOW_S = 9.0           # how long we watch after the fault (freezes: until after they end)
@@ -136,7 +146,7 @@ def run(sc: dict, port: int) -> dict:
                EB_FREEZE_S=str(FREEZE_S), QT_QPA_PLATFORM="offscreen", EB_SERIAL_NAME_FILE=namef,
                EB_JOB_SPEED="1500", HOME=home, USERPROFILE=home)
     pre = None
-    if sc.get("user") == "nobody":
+    if sc.get("user") == "nobody" and IS_ROOT:        # (without root the port lock is real already)
         def pre():                                                     # noqa: F811
             os.setgid(65534)
             os.setuid(65534)
@@ -186,12 +196,21 @@ def run(sc: dict, port: int) -> dict:
             break                                                    # died before the fault: setup failure
         time.sleep(0.02)
     alive = child.poll() is None
+    ended_frozen = False
+    if alive and sc.get("bypass") and not IS_ROOT:
+        child.kill()                                    # the operator ends the frozen app (works on a frozen one)
+        child.wait(timeout=10)
+        ended_frozen = True
+        t_end = time.monotonic() + 15
+        while time.monotonic() < t_end and sim_state(ev).get("spindle") != 5:
+            time.sleep(0.1)
+        time.sleep(1.5)                                 # the sequence ends ~0.4 s after its reset; then the log line
     st = sim_state(ev)
     wlog = os.path.join(home, ".edge_burn", "watchdog.log")      # read before we end the app ourselves
     clog = os.path.join(home, ".edge_burn", "crash.log")
-    wtxt = open(wlog, errors="replace").read() if os.path.exists(wlog) else ""
-    ctxt = open(clog, errors="replace").read() if os.path.exists(clog) else ""
-    if alive:
+    wtxt = open(wlog, encoding="utf-8", errors="replace").read() if os.path.exists(wlog) else ""
+    ctxt = open(clog, encoding="utf-8", errors="replace").read() if os.path.exists(clog) else ""
+    if alive and not ended_frozen:
         _plat.resume(child.pid)
         child.kill()
     child.wait(timeout=10)
@@ -233,6 +252,8 @@ def run(sc: dict, port: int) -> dict:
         who.append("app shutdown / stop")
     if not who and r["dark_after_s"] < 99 and not r["still_burning"]:
         who.append("machine side (M4 + lookahead cap)")
+    if ended_frozen:
+        who.append("after the frozen app was ended")
     r["switched_off_by"] = ", ".join(who) or "—"
     r["crash_log"] = bool(ctxt.strip())
     if sc["fault"] in ("watchdog_killed", "watchdogs_killed"):
@@ -244,6 +265,7 @@ def run(sc: dict, port: int) -> dict:
             if k in (("A", "B") if sc["fault"] == "watchdogs_killed" else ("A",)))
     if sc["fault"] == "frozen_watchdog_killed":
         r["watchdog_restarted"] = "was gone — started a new one" in wtxt
+    r["_logs"] = (wtxt[-900:], ctxt[-600:])             # shown when the scenario fails; not written to the results
     return r
 
 
@@ -299,6 +321,8 @@ def report(rows, prev):
                      f"{r.get('switched_off_by', '—')} | {ctrl} | {app} | {res} |")
         if sc.get("gap"):
             gaps.append(f"- **{sc['id']}**: {sc['gap']}")
+        if sc.get("bypass") and not IS_ROOT:
+            gaps.append(f"- **{sc['id']}**: {FROZEN_GAP}")
     if gaps:
         lines += ["", "## Known limitations", ""] + sorted(set(gaps))
     return "\n".join(lines) + "\n"
@@ -327,9 +351,14 @@ def main():
         r = run(sc, 4100 + i)
         ok, why = verdict(sc, r)
         r["ok"] = ok
+        logs = r.pop("_logs", ("", ""))
         rows.append((sc, r, ok, why))
         print(f"{'PASS' if ok else 'FAIL'}  {sc['id']:<26} dark {r.get('dark_after_s', '—'):>5} s  "
               f"by {r.get('switched_off_by', '—'):<40} {'; '.join(why)}", flush=True)
+        if not ok:
+            for title, txt in zip(("watchdog.log", "crash.log"), logs):
+                if txt.strip():
+                    print(f"      --- {title} (end) ---\n      " + txt.strip().replace("\n", "\n      "), flush=True)
     if not args and not _plat.WINDOWS:                  # the committed report is the full (Linux) matrix
         (ROOT / "CRASH_MATRIX.md").write_text(report(rows, prev), encoding="utf-8")
         json.dump([r for _, r, _, _ in rows], open(res_file, "w"), indent=1)

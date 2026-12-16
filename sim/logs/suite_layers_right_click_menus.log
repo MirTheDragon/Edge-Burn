@@ -45,5 +45,4 @@ PASS by style: legend lists the styles with their colours
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
 This plugin does not support propagateSizeHints()
-This plugin does not support propagateSizeHints()
 QProcess: Destroyed while process ("/usr/local/bin/python3") is still running.

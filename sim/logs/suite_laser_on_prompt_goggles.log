@@ -12,4 +12,6 @@ PASS …and not when laser mode is on
 
 11 checks passed
 This plugin does not support propagateSizeHints()
+This plugin does not support raise()
 This plugin does not support propagateSizeHints()
+This plugin does not support raise()

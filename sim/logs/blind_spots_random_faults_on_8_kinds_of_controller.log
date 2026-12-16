@@ -1,0 +1,23 @@
+… 40/700 runs, 0 failing
+… 80/700 runs, 0 failing
+… 120/700 runs, 0 failing
+… 160/700 runs, 0 failing
+… 200/700 runs, 0 failing
+… 240/700 runs, 0 failing
+… 280/700 runs, 0 failing
+… 320/700 runs, 0 failing
+… 360/700 runs, 0 failing
+… 400/700 runs, 0 failing
+… 440/700 runs, 0 failing
+… 480/700 runs, 0 failing
+… 520/700 runs, 0 failing
+… 560/700 runs, 0 failing
+… 600/700 runs, 0 failing
+… 640/700 runs, 0 failing
+… 680/700 runs, 0 failing
+
+700/700 runs passed (263 s)
+  Edge Burn's own job (M4), laser mode on ($32=1)         PC dies / cable pulled: 0.0s  link stalls 9 s: 0.0s  stream hiccup 1 s: 0.0s
+  G-code file with M3 (constant power), laser mode on     PC dies / cable pulled: 42.53s+  link stalls 9 s: 6.862s  stream hiccup 1 s: 0.0s
+  M4 job, laser mode off ($32=0)                          PC dies / cable pulled: 42.53s+  link stalls 9 s: 6.862s  stream hiccup 1 s: 0.0s
+  M3 file, laser mode off ($32=0)                         PC dies / cable pulled: 42.53s+  link stalls 9 s: 6.862s  stream hiccup 1 s: 0.0s

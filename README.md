@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="../../actions/workflows/system-test.yml"><img alt="System test on Windows and Linux" src="../../actions/workflows/system-test.yml/badge.svg"></a>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1a1a1f?style=flat-square&logo=windows&logoColor=white">
   <img alt="GRBL 1.1" src="https://img.shields.io/badge/GRBL-1.1%20%C2%B7%20FluidNC%20%C2%B7%20ESP3D-e3122b?style=flat-square">
   <img alt="USB and WiFi" src="https://img.shields.io/badge/link-USB%20%2B%20WiFi-e3122b?style=flat-square">

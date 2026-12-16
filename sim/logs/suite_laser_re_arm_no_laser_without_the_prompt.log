@@ -26,9 +26,12 @@ PASS job running (2 s cooling breaks, automatic)
 PASS a 2 s break continues by itself (shorter than the re-arm time)
 PASS console 'M4 S100' asks and is sent
 PASS console burn move right away: no second prompt
-PASS console burn move after the head stood still > 5 s: asks again; refused → not sent
+PASS after the head stood still > 5 s the laser is switched off by Edge Burn (M5) and disarmed  (M5, armed=False)
+PASS the next console laser command asks again; refused → not sent
+PASS console 'M3 S20' (focus beam) asks and lights the laser with the head standing still
+PASS …Edge Burn switches it off again after 5 s (measured: the beam really is off)  (beam stood on for 5.087 s)
 PASS job running
 PASS streamer refuses to send more burn moves: the job pauses as an interruption  (not_armed)
 PASS …and the laser stops
 
-32 checks passed
+35 checks passed

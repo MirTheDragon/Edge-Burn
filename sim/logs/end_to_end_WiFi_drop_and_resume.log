@@ -2,15 +2,15 @@ connected: True ● WIFI 127.0.0.1:2323
 server: connection dropped
 LOG FAULT [link_lost] WiFi error: The remote host closed the connection — resume point: path 1 (split_bot), 71% of job
 LOG resume point from machine position: end of line 147 (estimate was 147)
-finished: True in 24.4 s
+finished: True in 24.5 s
 events: ['job_started', 'disarmed', 'fault', 'link_down', 'link_up', 'link_down', 'link_up', 'reconnected', 'flushed', 'job_started', 'resumed', 'disarmed', 'job_done']
 coverage 100.00%  stray 0.00 mm  reburn 0.0 mm
-stream view: 31 distinct bottom lines while running, programs shown: 2, coloured lines now: 41/49, still following: False
+stream view: 30 distinct bottom lines while running, programs shown: 2, coloured lines now: 41/49, still following: False
 laser arming asked for: ['run', 'resume'] · armed now: False · watchdog process alive: True
 This plugin does not support propagateSizeHints()
 qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.2 LGPL version 2.1 or later
-[W][05330.693299] pw.conf      | [          conf.c: 1031 try_load_conf()] can't load config client.conf: No such file or directory
-[E][05330.693309] pw.conf      | [          conf.c: 1060 pw_conf_load_conf_for_context()] can't load config client.conf: No such file or directory
+[W][07819.584060] pw.conf      | [          conf.c: 1031 try_load_conf()] can't load config client.conf: No such file or directory
+[E][07819.584129] pw.conf      | [          conf.c: 1060 pw_conf_load_conf_for_context()] can't load config client.conf: No such file or directory
 PulseAudioService: pa_context_connect() failed
 QSoundEffect: playback of this format is not supported on the selected audio device
 This plugin does not support raise()

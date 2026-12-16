@@ -114,15 +114,38 @@ w2.act_color_by_group.setChecked(True)
 
 
 # ---- Studio keeps red out of the canvas, the layers list and the file cards (both colour modes)
+def _is_red(c) -> bool:
+    h, sat, val = c.hsvHueF(), c.hsvSaturationF(), c.valueF()
+    return h >= 0 and (h < 0.045 or h > 0.93) and sat > 0.45 and val > 0.3
+
+
 def red_pixels(img):
+    """Red pixels (every second one sampled). A pixel only counts with a red neighbour to its left or right: where
+    text is drawn with sub-pixel antialiasing (some Linux font setups), every vertical stroke gets a one-pixel
+    reddish fringe, which is not a red thing in the picture. Lines, fills and symbols are wider than that."""
     n = 0
+    w = img.width()
     for y in range(0, img.height(), 2):
-        for x in range(0, img.width(), 2):
+        for x in range(0, w, 2):
             c = img.pixelColor(x, y)
-            h, sat, val = c.hsvHueF(), c.hsvSaturationF(), c.valueF()
-            if h >= 0 and (h < 0.045 or h > 0.93) and sat > 0.45 and val > 0.3:
+            if _is_red(c) and ((x > 0 and _is_red(img.pixelColor(x - 1, y))) or
+                               (x + 1 < w and _is_red(img.pixelColor(x + 1, y)))):
                 n += 1
+                _RED_SEEN.append((c.name(), x, y))
     return n
+
+
+_RED_SEEN: list = []
+
+
+def red_where():
+    """Which colours, and where: for a failing 'no red' check."""
+    if not _RED_SEEN:
+        return ""
+    from collections import Counter
+    cols = Counter(c for c, _, _ in _RED_SEEN).most_common(3)
+    xs, ys = [x for _, x, _ in _RED_SEEN], [y for _, _, y in _RED_SEEN]
+    return f"; colours {cols}, within x {min(xs)}–{max(xs)}, y {min(ys)}–{max(ys)}"
 
 
 w2.set_theme("studio")
@@ -137,8 +160,15 @@ for by_group in (True, False):
     for nm, wid in (("canvas", w2.canvas.viewport()), ("layers list", w2.layers),
                     ("file cards", w2.explorer.list.viewport()), ("file browser", w2.explorer),
                     ("coordinate box", w2.dro)):
-        n = red_pixels(wid.grab().toImage())
-        check(f"studio, colour by {mode}: no red in the {nm}", n == 0, f"{n} red pixels")
+        for _try in range(10):                          # repainting after a theme switch may take a moment
+            _RED_SEEN.clear()
+            img = wid.grab().toImage()
+            n = red_pixels(img)
+            if n == 0:
+                break
+            settle(0.3)
+        check(f"studio, colour by {mode}: no red in the {nm}", n == 0,
+              f"{n} red pixels of {img.width()}x{img.height()} after {_try + 1} looks{red_where()}")
 w2.act_color_by_group.setChecked(True)
 w2.set_theme("night")
 settle(0.3)

@@ -1,30 +1,30 @@
-PASS  baseline_wifi              dark  9.06 s  by —                                        
-PASS  kill9_wifi                 dark  0.13 s  by watchdog process                         
-PASS  kill9_usb                  dark  0.11 s  by watchdog process                         
-PASS  segfault_wifi              dark  0.12 s  by watchdog process                         
-PASS  segfault_usb               dark  0.14 s  by watchdog process                         
-PASS  hard_exit_wifi             dark  0.18 s  by watchdog process                         
-PASS  exception_wifi             dark  0.08 s  by crash handler                            
+PASS  baseline_wifi              dark  9.07 s  by —                                        
+PASS  kill9_wifi                 dark  0.12 s  by watchdog process                         
+PASS  kill9_usb                  dark  0.15 s  by watchdog process                         
+PASS  segfault_wifi              dark  0.14 s  by watchdog process                         
+PASS  segfault_usb               dark   0.1 s  by watchdog process                         
+PASS  hard_exit_wifi             dark  0.13 s  by watchdog process                         
+PASS  exception_wifi             dark  0.11 s  by crash handler                            
 PASS  exception_usb              dark   0.1 s  by crash handler                            
 PASS  memory_error_wifi          dark  0.11 s  by crash handler                            
 PASS  freeze_sleep_wifi          dark  0.43 s  by watchdog process, stall thread, Edge Burn on waking 
-PASS  freeze_sleep_usb           dark  0.42 s  by watchdog process, stall thread, Edge Burn on waking 
-PASS  freeze_gil_wifi            dark  0.38 s  by watchdog process, stall thread, Edge Burn on waking 
+PASS  freeze_sleep_usb           dark  0.44 s  by watchdog process, stall thread, Edge Burn on waking 
+PASS  freeze_gil_wifi            dark   0.4 s  by watchdog process, stall thread, Edge Burn on waking 
 PASS  freeze_gil_usb             dark  0.45 s  by watchdog process, stall thread, Edge Burn on waking 
 PASS  sigstop_wifi               dark  0.44 s  by watchdog process                         
 PASS  sigstop_usb                dark  0.44 s  by watchdog process                         
-PASS  sigstop_cont_wifi          dark  0.44 s  by watchdog process, stall thread, Edge Burn on waking 
+PASS  sigstop_cont_wifi          dark  0.43 s  by watchdog process, stall thread, Edge Burn on waking 
 PASS  os_shutdown_wifi           dark  0.09 s  by app shutdown / stop                      
-PASS  os_shutdown_usb            dark  0.09 s  by app shutdown / stop                      
+PASS  os_shutdown_usb            dark  0.08 s  by app shutdown / stop                      
 PASS  close_yes_usb              dark  0.09 s  by app shutdown / stop                      
 PASS  close_yes_wifi             dark  0.09 s  by app shutdown / stop                      
 PASS  close_no_wifi              dark  9.01 s  by —                                        
-PASS  watchdog_killed_wifi       dark  0.05 s  by watchdog process                         
-PASS  watchdogs_killed_wifi      dark   0.1 s  by watchdog process                         
+PASS  watchdog_killed_wifi       dark  0.11 s  by watchdog process                         
+PASS  watchdogs_killed_wifi      dark  0.07 s  by watchdog process                         
 PASS  frozen_watchdog_killed_wifi dark  0.43 s  by watchdog process                         
-PASS  frozen_watchdog_killed_usb dark  0.43 s  by watchdog process                         
-PASS  kill9_usb_locked           dark  0.13 s  by watchdog process                         
-PASS  freeze_gil_usb_locked      dark  0.45 s  by watchdog process tried (port locked), stall thread, Edge Burn on waking 
-PASS  sigstop_cont_usb_locked    dark  0.43 s  by watchdog process tried (port locked), stall thread, Edge Burn on waking 
+PASS  frozen_watchdog_killed_usb dark  0.45 s  by watchdog process                         
+PASS  kill9_usb_locked           dark  0.12 s  by watchdog process                         
+PASS  freeze_gil_usb_locked      dark  0.44 s  by watchdog process tried (port locked), stall thread, Edge Burn on waking 
+PASS  sigstop_cont_usb_locked    dark  0.44 s  by watchdog process tried (port locked), Edge Burn on waking 
 
 28/28 scenarios passed
